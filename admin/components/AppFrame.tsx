@@ -90,7 +90,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
         <Suspense fallback={null}>
           <Sidebar />
         </Suspense>
-        <main style={{ flex: 1, minWidth: 0, padding: "12px 16px 20px", maxWidth: 1560 }}>
+        <main style={{ flex: 1, minWidth: 0, padding: "12px 16px 20px" }}>
           {notice && (
             <div style={{ maxWidth: 1100 }}>
               <Notice tone="success">{notice}</Notice>
