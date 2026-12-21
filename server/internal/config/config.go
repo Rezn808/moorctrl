@@ -53,6 +53,11 @@ type Config struct {
 	WorkerEnabled                bool
 	WorkerIntervalSeconds        int
 	ProviderProbeIntervalSeconds int
+
+	// OpenRouter OAuth PKCE endpoints (defaults target OpenRouter; override
+	// for tests or a compatible gateway).
+	OpenRouterAuthURL    string
+	OpenRouterAPIBaseURL string
 }
 
 // Load reads configuration from environment variables prefixed with MOORCTL_.
@@ -77,6 +82,9 @@ func Load() (*Config, error) {
 		WorkerEnabled:                envBool("MOORCTL_WORKER_ENABLED", true),
 		WorkerIntervalSeconds:        envInt("MOORCTL_WORKER_INTERVAL_SECONDS", 5),
 		ProviderProbeIntervalSeconds: envInt("MOORCTL_PROVIDER_PROBE_INTERVAL_SECONDS", 900),
+
+		OpenRouterAuthURL:    env("MOORCTL_OPENROUTER_AUTH_URL", "https://openrouter.ai/api/v1/auth/keys"),
+		OpenRouterAPIBaseURL: strings.TrimRight(env("MOORCTL_OPENROUTER_API_BASE_URL", "https://openrouter.ai/api/v1"), "/"),
 	}
 	if cfg.TokenTTL <= 0 {
 		cfg.TokenTTL = 12 * time.Hour

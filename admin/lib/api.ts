@@ -176,6 +176,23 @@ export interface ProviderConnectionInput {
   models?: string[];
   default_model?: string;
   is_default?: boolean;
+  /** Best-effort: fetch models from the provider when none are supplied. */
+  auto_discover?: boolean;
+}
+
+export interface LocalProviderCandidate {
+  preset: string;
+  name: string;
+  kind: string;
+  base_url: string;
+  models: string[];
+  default_model: string;
+  already_connected: boolean;
+}
+
+export interface OpenRouterExchangeInput {
+  code: string;
+  code_verifier: string;
 }
 
 export interface EnvFallbackInfo {
@@ -783,6 +800,10 @@ export const adminAPI = {
     api.delete<{ ok: boolean }>(`/admin/agent/providers/${id}`),
   discoverProviderModels: (data: DiscoverModelsInput) =>
     api.post<{ models: string[] }>("/admin/agent/providers/discover", data),
+  discoverLocalProviders: () =>
+    api.get<{ candidates: LocalProviderCandidate[] }>("/admin/agent/providers/local"),
+  exchangeOpenRouterCode: (data: OpenRouterExchangeInput) =>
+    api.post<{ provider: ProviderConnection }>("/admin/agent/providers/oauth/openrouter", data),
 
   // Runtime & telemetry
   runAgent: (data: RunAgentInput) =>

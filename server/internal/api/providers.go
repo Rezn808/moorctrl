@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -225,6 +226,7 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 		Models       []string `json:"models"`
 		DefaultModel string   `json:"default_model"`
 		IsDefault    bool     `json:"is_default"`
+		AutoDiscover bool     `json:"auto_discover"`
 	}
 	if !decodeCPJSON(w, r, &req, 32<<10) {
 		return
@@ -258,6 +260,19 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeCPError(w, err)
 		return
+	}
+	if req.AutoDiscover && len(models) == 0 && defaultModel == "" && agent.ProviderUsable(kind, baseURL, apiKey != "") {
+		// Best-effort model discovery so "paste key and connect" works in one
+		// step. Failure leaves the connection usable with manual model ids.
+		dctx, dcancel := context.WithTimeout(r.Context(), 8*time.Second)
+		discovered, derr := agent.NewLLMClient(kind, baseURL, apiKey, 8*time.Second).ListModels(dctx)
+		dcancel()
+		if derr == nil {
+			if valid, verr := validateProviderModels(filterValidModelIDs(discovered, maxProviderModels)); verr == nil && len(valid) > 0 {
+				models = valid
+				defaultModel = models[0]
+			}
+		}
 	}
 	ciphertext, hint, err := s.sealProviderKey(apiKey)
 	if err != nil {

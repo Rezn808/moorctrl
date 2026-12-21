@@ -13,6 +13,7 @@ export const PRESETS: Array<{ id: string; label: string; kind: ProviderKind; bas
   { id: "ollama", label: "Ollama (local)", kind: "openai-compatible", base_url: "http://localhost:11434/v1" },
   { id: "vllm", label: "vLLM (local)", kind: "openai-compatible", base_url: "http://localhost:8000/v1" },
   { id: "lmstudio", label: "LM Studio (local)", kind: "openai-compatible", base_url: "http://localhost:1234/v1" },
+  { id: "llamacpp", label: "llama.cpp (local)", kind: "openai-compatible", base_url: "http://localhost:8081/v1" },
   { id: "custom", label: "Custom OpenAI-compatible endpoint", kind: "openai-compatible", base_url: "" },
 ];
 

@@ -310,6 +310,7 @@ Connection object (`Provider`):
 - `models`: up to 100 unique ids matching `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$`.
 - `default_model`: optional; if it is not in `models` it is appended automatically.
 - `is_default`: the first connection always becomes the default; setting `true` clears the flag on others.
+- `auto_discover`: optional boolean. When `true` and both `models` and `default_model` are omitted, the server fetches the provider's model list (8 s timeout, best effort) and uses it with its first model as the default. Failure does not block creation.
 - Names are unique case-insensitively (409 on conflict).
 - `201 Created` → `{"provider": Provider}`.
 
@@ -353,6 +354,44 @@ Queues a `provider.probe` health-probe job for the connection and returns `202 A
 - If a probe for this connection is already queued, running or waiting to retry, the existing job is returned with `"deduplicated": true` and no new job is created.
 - The embedded worker performs the probe (`GET {base_url}/models` or `/v1/models` with the stored key) and writes `health_status`, `health_error` and `last_checked_at` back to the connection. A success or HTTP 404/405/501 marks it `healthy`; any other error marks it `unhealthy` with the error recorded.
 - Probe jobs are also enqueued automatically by provider `created`/`updated` events, `agent.run.failed` events, the periodic sweep (`MOORCTL_PROVIDER_PROBE_INTERVAL_SECONDS`) and on worker start.
+
+### `GET /api/admin/agent/providers/local`
+
+Requires `agent:/operations`. Probes well-known local OpenAI-compatible servers on loopback (Ollama `127.0.0.1:11434`, LM Studio `:1234`, vLLM `:8000`, llama.cpp `:8081`) with short timeouts and returns those that answered:
+
+```json
+{
+  "candidates": [
+    {
+      "preset": "vllm", "name": "vLLM (local)", "kind": "openai-compatible",
+      "base_url": "http://127.0.0.1:8000/v1",
+      "models": ["qwen2.5-14b-instruct"], "default_model": "qwen2.5-14b-instruct",
+      "already_connected": false
+    },
+    {
+      "preset": "ollama", "name": "Ollama (local)", "kind": "openai-compatible",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "models": [], "default_model": "", "already_connected": false
+    }
+  ]
+}
+```
+
+No connection is created by this endpoint; the console calls `POST /api/admin/agent/providers` with the candidate's values for one-click connect (or prefills the form when `models` is empty).
+
+### `POST /api/admin/agent/providers/oauth/openrouter`
+
+Exchanges an OpenRouter OAuth PKCE authorization code for a user-controlled API key, stores it encrypted and creates an OpenRouter connection. Requires `agent:/operations`.
+
+```json
+{ "code": "<code from the callback URL>", "code_verifier": "<PKCE verifier kept by the browser>" }
+```
+
+- The server posts `{code, code_verifier, code_challenge_method: "S256"}` to `MOORCTL_OPENROUTER_AUTH_URL` (default `https://openrouter.ai/api/v1/auth/keys`) and expects `{"key": "…"}`.
+- The key is sealed with AES-256-GCM and never returned. Models are fetched best-effort from `MOORCTL_OPENROUTER_API_BASE_URL` (default `https://openrouter.ai/api/v1`), valid ids only; `openrouter/auto` is preferred as the default model when present.
+- The connection is named `OpenRouter` (or `OpenRouter 2`, `OpenRouter 3`… when that name exists) and becomes the default only if it is the first connection.
+- `201 Created` → `{"provider": Provider}`. Upstream/authorization failures return `502` with the bounded OpenRouter error message; missing fields return `400`.
+- Audited as `provider.create` and emits a `provider.created` event (which queues a health probe).
 
 ## Runtime
 

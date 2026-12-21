@@ -98,6 +98,8 @@ func (s *Server) Router() http.Handler {
 		Methods(http.MethodGet)
 	api.HandleFunc("/admin/agent/providers", s.requireMutate(s.handleCreateProvider)).Methods(http.MethodPost)
 	api.HandleFunc("/admin/agent/providers/discover", s.requireMutate(s.handleDiscoverProviderModels)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/providers/local", s.requireMutate(s.handleDiscoverLocalProviders)).Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/providers/oauth/openrouter", s.requireMutate(s.handleOpenRouterOAuthExchange)).Methods(http.MethodPost)
 	api.HandleFunc("/admin/agent/providers/{id}", s.requireMutate(s.handleUpdateProvider)).Methods(http.MethodPatch)
 	api.HandleFunc("/admin/agent/providers/{id}", s.requireMutate(s.handleDeleteProvider)).Methods(http.MethodDelete)
 	api.HandleFunc("/admin/agent/providers/{id}/probe", s.requireMutate(s.handleProbeProvider)).Methods(http.MethodPost)

@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { adminAPI, ProviderConnection, ProviderConnectionInput, ProviderKind } from "@/lib/api";
+import { adminAPI, LocalProviderCandidate, ProviderConnection, ProviderConnectionInput, ProviderKind } from "@/lib/api";
 import { extractErr } from "@/components/ui";
 import { Badge, Btn, CheckChip, Field, FormGrid, InlineNote, Notice, Select, TextInput } from "./shared";
 import { PRESETS, MODEL_ID_RE, kindLabel, healthTone } from "./providerPresets";
-import { Cloud, Plus, RefreshCw, Star, X } from "lucide-react";
+import { Cloud, LogIn, Plus, RefreshCw, Star, X, Zap } from "lucide-react";
 
 type Props = {
   open: boolean;
@@ -18,12 +18,34 @@ type Props = {
 };
 
 const DEFAULT_PRESET = PRESETS[0];
+const OPENROUTER_VERIFIER_KEY = "moorctl.openrouter.verifier";
+const OPENROUTER_STATE_KEY = "moorctl.openrouter.state";
+
+function base64Url(bytes: Uint8Array): string {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function uniqueName(base: string, existing: ProviderConnection[]): string {
+  const taken = new Set(existing.map(p => p.name.trim().toLowerCase()));
+  if (!taken.has(base.trim().toLowerCase())) return base;
+  for (let i = 2; i < 1000; i++) {
+    const candidate = `${base} ${i}`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+  return `${base} ${Date.now() % 10000}`;
+}
 
 export function ConnectModelModal({ open, canMutate, initialProviders, onClose, onChanged, notify }: Props) {
   const [providers, setProviders] = useState<ProviderConnection[]>(initialProviders);
   const [rowBusy, setRowBusy] = useState("");
   const [rowNotice, setRowNotice] = useState("");
   const [rowError, setRowError] = useState("");
+
+  const [localCandidates, setLocalCandidates] = useState<LocalProviderCandidate[]>([]);
+  const [scanningLocal, setScanningLocal] = useState(false);
+  const [localBusy, setLocalBusy] = useState("");
 
   const [presetID, setPresetID] = useState(DEFAULT_PRESET.id);
   const [name, setName] = useState(DEFAULT_PRESET.label);
@@ -47,6 +69,18 @@ export function ConnectModelModal({ open, canMutate, initialProviders, onClose, 
     }
   }, []);
 
+  const scanLocal = useCallback(async () => {
+    setScanningLocal(true);
+    try {
+      const r = await adminAPI.discoverLocalProviders();
+      setLocalCandidates(r.data.candidates || []);
+    } catch {
+      setLocalCandidates([]);
+    } finally {
+      setScanningLocal(false);
+    }
+  }, []);
+
   const resetForm = useCallback(() => {
     setPresetID(DEFAULT_PRESET.id);
     setName(DEFAULT_PRESET.label);
@@ -67,8 +101,11 @@ export function ConnectModelModal({ open, canMutate, initialProviders, onClose, 
     setRowNotice("");
     setRowError("");
     setRowBusy("");
+    setLocalBusy("");
+    setLocalCandidates([]);
     resetForm();
     void refresh();
+    if (canMutate) void scanLocal();
     const poll = setInterval(() => void refresh(), 5000);
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
@@ -81,7 +118,7 @@ export function ConnectModelModal({ open, canMutate, initialProviders, onClose, 
     };
     // initialProviders is intentionally read only when the modal opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, refresh, resetForm, onClose]);
+  }, [open, refresh, resetForm, scanLocal, canMutate, onClose]);
 
   const selectedPreset = PRESETS.find(p => p.id === presetID);
 
@@ -139,6 +176,12 @@ export function ConnectModelModal({ open, canMutate, initialProviders, onClose, 
     }
   };
 
+  const afterConnected = async (created: ProviderConnection) => {
+    notify(`Model connected: ${created.name}${created.default_model ? ` · ${created.default_model}` : ""}${created.is_default ? " (default)" : ""}. The worker is probing health now.`);
+    await onChanged();
+    onClose();
+  };
+
   const submit = async () => {
     setBusy("submit"); setFormError("");
     try {
@@ -156,15 +199,67 @@ export function ConnectModelModal({ open, canMutate, initialProviders, onClose, 
       };
       if (apiKey.trim()) payload.api_key = apiKey.trim();
       if (isDefault) payload.is_default = true;
+      // When no models were picked or fetched, let the server fetch them so
+      // "paste key and connect" works in a single step.
+      if (finalModels.length === 0 && !defaultModel) payload.auto_discover = true;
       const r = await adminAPI.createProvider(payload);
-      const created = r.data.provider;
-      notify(`Model connected: ${created.name}${created.default_model ? ` · ${created.default_model}` : ""}${created.is_default ? " (default)" : ""}. The worker is probing health now.`);
-      await onChanged();
-      onClose();
+      await afterConnected(r.data.provider);
     } catch (e: unknown) {
       setFormError(extractErr(e));
     } finally {
       setBusy("");
+    }
+  };
+
+  const connectLocal = async (c: LocalProviderCandidate) => {
+    setLocalBusy(c.base_url); setRowError(""); setRowNotice("");
+    try {
+      const payload: ProviderConnectionInput = {
+        name: uniqueName(c.name, providers), kind: c.kind, base_url: c.base_url, api_key: "",
+        models: c.models, default_model: c.default_model || c.models[0] || "", is_default: providers.length === 0,
+      };
+      const r = await adminAPI.createProvider(payload);
+      await afterConnected(r.data.provider);
+    } catch (e: unknown) {
+      setRowError(extractErr(e));
+    } finally {
+      setLocalBusy("");
+    }
+  };
+
+  const prefillLocal = (c: LocalProviderCandidate) => {
+    const preset = PRESETS.find(p => p.id === c.preset);
+    setPresetID(preset ? preset.id : "custom");
+    setKind((c.kind as ProviderKind) || "openai-compatible");
+    setBaseURL(c.base_url);
+    setName(uniqueName(c.name, providers));
+    setModels(c.models);
+    setDefaultModel(c.default_model || "");
+    setApiKey("");
+    setFormError("");
+    setDiscoverNote("");
+    setRowNotice(`${c.name} prefilled below — add a model id once one is available.`);
+  };
+
+  const startOpenRouterOAuth = async () => {
+    setRowError("");
+    try {
+      if (!window.crypto?.subtle) throw new Error("This browser context cannot generate PKCE challenges (Web Crypto is unavailable). Use the API key form below instead.");
+      const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+      const challenge = base64Url(new Uint8Array(digest));
+      const state = base64Url(crypto.getRandomValues(new Uint8Array(12)));
+      sessionStorage.setItem(OPENROUTER_VERIFIER_KEY, verifier);
+      sessionStorage.setItem(OPENROUTER_STATE_KEY, state);
+      const url = new URL("https://openrouter.ai/auth");
+      url.searchParams.set("callback_url", `${window.location.origin}/oauth/openrouter`);
+      url.searchParams.set("code_challenge", challenge);
+      url.searchParams.set("code_challenge_method", "S256");
+      url.searchParams.set("state", state);
+      url.searchParams.set("key_label", "moorCtlr");
+      window.location.href = url.toString();
+    } catch (e: unknown) {
+      setRowError(extractErr(e));
     }
   };
 
@@ -211,7 +306,7 @@ export function ConnectModelModal({ open, canMutate, initialProviders, onClose, 
       style={{
         position: "fixed", inset: 0, zIndex: 100, background: "rgba(0, 0, 0, 0.62)",
         display: "flex", alignItems: "flex-start", justifyContent: "center",
-        padding: "40px 16px", overflowY: "auto",
+        padding: "32px 16px", overflowY: "auto",
       }}
     >
       <div
@@ -219,8 +314,9 @@ export function ConnectModelModal({ open, canMutate, initialProviders, onClose, 
         aria-modal="true"
         aria-label="Connect a model"
         style={{
-          width: "100%", maxWidth: 720, background: "var(--bg-primary)",
+          width: "100%", maxWidth: 740, background: "var(--bg-primary)",
           border: "1px solid var(--border)", borderLeft: "2px solid var(--accent)",
+          maxHeight: "calc(100vh - 64px)", overflowY: "auto",
         }}
       >
         <div style={{
@@ -232,7 +328,7 @@ export function ConnectModelModal({ open, canMutate, initialProviders, onClose, 
               <Cloud size={12} /> Connect a model
             </div>
             <p style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.45 }}>
-              Any OpenAI-compatible endpoint (OpenAI, Gemini, OpenRouter, Groq, vLLM, Ollama, LM Studio…) or native Anthropic. API keys are encrypted at rest and never returned.
+              One-click OpenRouter sign-in, auto-detected local servers, or any OpenAI-compatible / Anthropic endpoint. API keys are encrypted at rest and never returned.
             </p>
           </div>
           <button type="button" className="pill-button" onClick={onClose} aria-label="Close connect model dialog">
@@ -283,7 +379,66 @@ export function ConnectModelModal({ open, canMutate, initialProviders, onClose, 
             <Notice tone="info">Read-only: connecting or changing models requires the Agent Operations console permission.</Notice>
           ) : (
             <>
-              <div className="panel-title" style={{ marginBottom: 5 }}>{providers.length > 0 ? "Connect another model" : "Connect a model"}</div>
+              <div className="cell-box" style={{ marginBottom: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                  <span className="panel-title">Quick connect</span>
+                  <button type="button" className="pill-button" onClick={() => void scanLocal()} disabled={scanningLocal} title="Look for local Ollama, LM Studio, vLLM and llama.cpp servers again">
+                    <RefreshCw size={11} /> {scanningLocal ? "Scanning…" : "Rescan local"}
+                  </button>
+                </div>
+
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", padding: "4px 0", fontSize: 11 }}>
+                  <LogIn size={14} style={{ color: "var(--accent)", flexShrink: 0 }} />
+                  <span style={{ flex: 1, minWidth: 220 }}>
+                    <strong style={{ fontSize: 12 }}>Sign in with OpenRouter</strong>
+                    <span style={{ display: "block", fontSize: 10.5, color: "var(--text-muted)", lineHeight: 1.45 }}>
+                      OAuth PKCE in your browser — the returned key is stored encrypted and its models are fetched automatically. Your OpenRouter password is never shared with moorCtlr.
+                    </span>
+                  </span>
+                  <Btn variant="primary" onClick={() => void startOpenRouterOAuth()}>
+                    <LogIn size={12} /> Sign in with OpenRouter
+                  </Btn>
+                </div>
+
+                {localCandidates.map(c => (
+                  <div key={c.base_url} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "4px 0", borderTop: "1px solid var(--border)", fontSize: 11 }}>
+                    <strong style={{ fontSize: 12 }}>{c.name}</strong>
+                    <span style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--text-muted)" }}>{c.base_url}</span>
+                    {c.already_connected
+                      ? <Badge tone="#60a5fa">connected</Badge>
+                      : c.models.length > 0
+                        ? <Badge tone="#4ade80">{c.models.length} model{c.models.length === 1 ? "" : "s"}</Badge>
+                        : <Badge tone="#fbbf24">no models loaded</Badge>}
+                    <span style={{ flex: 1 }} />
+                    {c.already_connected ? null : c.models.length > 0 ? (
+                      <Btn variant="primary" onClick={() => void connectLocal(c)} disabled={localBusy !== "" || rowBusy !== ""}>
+                        <Zap size={12} /> {localBusy === c.base_url ? "Connecting…" : "Connect"}
+                      </Btn>
+                    ) : (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <span style={{ fontSize: 10, color: "var(--text-muted)" }}>
+                          {c.preset === "ollama" ? "Run `ollama pull qwen2.5:7b` first" : "Start the server with a model loaded, then rescan"}
+                        </span>
+                        <Btn onClick={() => prefillLocal(c)}>Prefill</Btn>
+                      </span>
+                    )}
+                  </div>
+                ))}
+                {scanningLocal && localCandidates.length === 0 && (
+                  <div style={{ padding: "4px 0", borderTop: "1px solid var(--border)", fontSize: 10.5, color: "var(--text-muted)" }}>
+                    Looking for local Ollama, LM Studio, vLLM and llama.cpp servers on this machine…
+                  </div>
+                )}
+                {!scanningLocal && localCandidates.length === 0 && (
+                  <div style={{ paddingTop: 4, borderTop: "1px solid var(--border)", fontSize: 10.5, color: "var(--text-muted)" }}>
+                    No local model server detected on this machine (checked Ollama :11434, LM Studio :1234, vLLM :8000, llama.cpp :8081).
+                  </div>
+                )}
+              </div>
+
+              <div className="panel-title" style={{ marginBottom: 5 }}>
+                {providers.length > 0 ? "Or connect another manually" : "Or connect manually"}
+              </div>
               {formError && <div style={{ color: "#fca5a5", fontSize: 11.5, marginBottom: 6, whiteSpace: "pre-wrap" }}>{formError}</div>}
 
               <FormGrid cols={3}>
@@ -320,7 +475,7 @@ export function ConnectModelModal({ open, canMutate, initialProviders, onClose, 
               <div style={{ marginTop: 8, border: "1px solid var(--border)", borderRadius: 0, padding: "6px 8px", background: "var(--tint-neutral)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 6 }}>
                   <div style={{ fontSize: 10.5, color: "var(--text-muted)", lineHeight: 1.45 }}>
-                    Fetch models from the provider (uses the base URL and key above) or add ids manually, then pick a default model.
+                    Optional — leave empty and the model list is fetched automatically on save. Or fetch now to pick a specific default model.
                   </div>
                   <Btn onClick={() => void fetchModels()} disabled={busy !== "" || !baseURL.trim()}>
                     <RefreshCw size={12} /> {busy === "discover" ? "Fetching…" : "Fetch models"}
@@ -329,7 +484,7 @@ export function ConnectModelModal({ open, canMutate, initialProviders, onClose, 
                 {discoverNote && <div style={{ color: "#4ade80", fontSize: 11, marginBottom: 6 }}>{discoverNote}</div>}
                 <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 6 }}>
                   {modelOptions.length === 0
-                    ? <span style={{ fontSize: 11, color: "var(--text-muted)" }}>No models yet — fetch them from the provider or add one below.</span>
+                    ? <span style={{ fontSize: 11, color: "var(--text-muted)" }}>No models yet — fetched automatically on save, or add one below.</span>
                     : modelOptions.map(model => (
                       <span key={model} style={{
                         display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 6px", borderRadius: 0,
