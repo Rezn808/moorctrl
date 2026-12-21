@@ -131,6 +131,7 @@ export function CommandCentre() {
   const toolCalls24h = (ops?.tools || []).reduce((sum, t) => sum + t.calls, 0);
   const serviceUptime = ops?.service.uptime_seconds ?? cfg?.service.uptime_seconds ?? 0;
   const tone = degraded ? "#f87171" : "#4ade80";
+  const noProvider = !runtime.llm_configured && runtime.providers_count === 0;
 
   const actionCards: Array<{ href: string; title: string; body: string; icon: typeof Play; color: string }> = [
     { href: "/run", title: "Run an agent", body: "Execute an active agent with any provider connection.", icon: Play, color: "#2dd4bf" },
@@ -240,12 +241,12 @@ export function CommandCentre() {
               The run console, provider transports, permissioned tools, memory and traces share one runtime identity. Stored provider connections take precedence over the environment fallback.
             </p>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "6px 10px", marginBottom: 7 }}>
-              <div><div className="kv-label">Model</div><div style={{ fontSize: 11.5, marginTop: 2 }}>{runtime.model || "not set"}</div></div>
-              <div><div className="kv-label">Provider</div><div style={{ fontSize: 11.5, marginTop: 2 }}>{runtime.connection_name || "Environment"} · {runtime.provider === "anthropic" ? "Anthropic" : "OpenAI-compatible"}</div></div>
+              <div><div className="kv-label">Model</div><div style={{ fontSize: 11.5, marginTop: 2 }}>{runtime.model || (noProvider ? "not connected" : "not set")}</div></div>
+              <div><div className="kv-label">Provider</div><div style={{ fontSize: 11.5, marginTop: 2 }}>{noProvider ? "No provider connected" : `${runtime.connection_name || "Environment"} · ${runtime.provider === "anthropic" ? "Anthropic" : "OpenAI-compatible"}`}</div></div>
               <div><div className="kv-label">Prompt template</div><div style={{ fontSize: 11.5, marginTop: 2, fontFamily: "var(--font-mono)" }}>{runtime.prompt_version}</div></div>
               <div><div className="kv-label">Tools</div><div style={{ fontSize: 11.5, marginTop: 2 }}>{runtime.tools.length} registered</div></div>
               <div><div className="kv-label">Memory scopes</div><div style={{ fontSize: 11.5, marginTop: 2 }}>{runtime.memory_scopes.join(" + ")}</div></div>
-              <div><div className="kv-label">Connections</div><div style={{ fontSize: 11.5, marginTop: 2 }}>{runtime.providers_count} stored{runtime.from_environment ? " · env fallback" : ""}</div></div>
+              <div><div className="kv-label">Connections</div><div style={{ fontSize: 11.5, marginTop: 2 }}>{runtime.providers_count} stored{runtime.from_environment ? (runtime.llm_configured ? " · env fallback" : " · env fallback not configured") : ""}</div></div>
             </div>
             <div style={{ display: "grid", gap: 2, fontSize: 10, color: "var(--text-muted)" }}>
               <div><strong style={{ color: "var(--text-primary)" }}>Runtime</strong> · {runtime.runtime_capabilities.join(" · ")}</div>
@@ -383,13 +384,15 @@ export function CommandCentre() {
                   </tr>
                   <tr style={{ borderTop: "1px solid var(--border)" }}>
                     <td style={td}><strong>Default provider</strong></td>
-                    <td style={td}>{runtime.connection_name || "Environment"} · {runtime.provider === "anthropic" ? "Anthropic Messages API" : "OpenAI-compatible"}</td>
+                    <td style={td}>{noProvider ? "Not connected" : `${runtime.connection_name || "Environment"} · ${runtime.provider === "anthropic" ? "Anthropic Messages API" : "OpenAI-compatible"}`}</td>
                     <td style={td}><Badge tone="#94a3b8">per run</Badge></td>
                     <td style={td}>{runtime.llm_configured
                       ? <StateText tone="#4ade80">ready</StateText>
                       : <StateText tone="#fbbf24">incomplete</StateText>}</td>
                     <td style={{ ...td, color: "var(--text-muted)" }}>
-                      {runtime.model || "no default model"}{defaultProvider ? ` · probe ${defaultProvider.health_status} (${timeAgo(defaultProvider.last_checked_at)})` : " · environment fallback"}
+                      {noProvider
+                        ? "Click Connect a model above, or set MOORCTL_LLM_API_KEY on the server"
+                        : <>{runtime.model || "no default model"}{defaultProvider ? ` · probe ${defaultProvider.health_status} (${timeAgo(defaultProvider.last_checked_at)})` : " · environment fallback"}</>}
                     </td>
                   </tr>
                   <tr style={{ borderTop: "1px solid var(--border)" }}>

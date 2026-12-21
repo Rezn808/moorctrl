@@ -106,6 +106,12 @@ func (s *Server) runtimeIdentity(ctx context.Context) runtimeIdentity {
 	}
 	connections, err := s.st.ListProviderConnections(ctx)
 	if err != nil || len(connections) == 0 {
+		if !ri.LLMConfigured {
+			// No stored connection and the environment fallback is unusable
+			// (for example api.openai.com without MOORCTL_LLM_API_KEY): do not
+			// advertise the fallback model as if it were the active default.
+			ri.Model = ""
+		}
 		return ri
 	}
 	picked := connections[0]

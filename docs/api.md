@@ -95,6 +95,8 @@ The complete read model used by the console:
 }
 ```
 
+`runtime` reflects the active default connection: the default stored provider connection when one exists, otherwise the `MOORCTL_LLM_*` environment fallback (`from_environment: true`, `connection_name: "Environment"`). When no connection is stored **and** the environment fallback is unusable (`llm_configured: false`, for example `api.openai.com` without `MOORCTL_LLM_API_KEY`), `runtime.model` is empty — the fallback model is not advertised as an active default. `GET /api/admin/agent/config` still reports the raw `MOORCTL_LLM_MODEL` value with `model_fallback.configured: false`.
+
 ### Agents
 
 #### `POST /api/admin/agent/control-plane/agents`

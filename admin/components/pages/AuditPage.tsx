@@ -22,7 +22,7 @@ export function AuditPage() {
 
   const rows: Array<[string, string]> = [
     ["Runtime", runtime.name],
-    ["Default provider", `${runtime.connection_name || "Environment"} · ${runtime.provider === "anthropic" ? "Anthropic Messages API" : "OpenAI-compatible"}`],
+    ["Default provider", runtime.providers_count === 0 && !runtime.llm_configured ? "Not connected" : `${runtime.connection_name || "Environment"} · ${runtime.provider === "anthropic" ? "Anthropic Messages API" : "OpenAI-compatible"}`],
     ["Default model", runtime.model || "not set"],
     ["Provider ready", runtime.llm_configured ? "yes" : "no"],
     ["Prompt template", runtime.prompt_version],

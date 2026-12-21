@@ -91,7 +91,7 @@ export function RunConsole({ onRunComplete }: { onRunComplete?: (result: RunAgen
 
   const runAgent = async () => {
     if (!runAgentID) { setRunError("Choose an active agent to run."); return; }
-    if (!providerUsable) { setRunError("The selected model provider is not ready. Add or fix a provider connection in Model providers."); return; }
+    if (!providerUsable) { setRunError("The selected model provider is not ready. Use Connect a model on the Command Centre, or fix the connection in Model Providers."); return; }
     if (!runPrompt.trim()) { setRunError("Enter a prompt for the agent."); return; }
     setRunBusy(true); setRunError(""); setRunResult(null);
     try {
@@ -121,8 +121,10 @@ export function RunConsole({ onRunComplete }: { onRunComplete?: (result: RunAgen
       right={
         <Toolbar>
           <Badge tone="#60a5fa">{runtime.name}</Badge>
-          <Badge>{runtime.connection_name || "Environment"} · {runtime.provider === "anthropic" ? "Anthropic" : "OpenAI-compatible"}</Badge>
-          <Badge>{runtime.model || "no default model"}</Badge>
+          {runtime.providers_count === 0 && !runtime.llm_configured
+            ? <Badge>no provider connected</Badge>
+            : <Badge>{runtime.connection_name || "Environment"} · {runtime.provider === "anthropic" ? "Anthropic" : "OpenAI-compatible"}</Badge>}
+          {runtime.model && <Badge>{runtime.model}</Badge>}
           <Badge tone={runtime.llm_configured ? "#4ade80" : "#fbbf24"}>
             {runtime.llm_configured ? "default provider ready" : "default provider incomplete"}
           </Badge>
@@ -138,15 +140,15 @@ export function RunConsole({ onRunComplete }: { onRunComplete?: (result: RunAgen
         <div style={{ marginBottom: 10 }}>
           <Notice tone="warning">
             {providers.length === 0
-              ? <>No model provider is configured. Add one in <strong>Model providers</strong> (OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM, or any OpenAI-compatible endpoint), or set <code>MOORCTL_LLM_API_KEY</code> on the server.</>
-              : <>The selected provider connection is not ready: its API key is missing. Edit it in <strong>Model providers</strong> or choose another connection.</>}
+              ? <>No model provider is configured. Use <strong>Connect a model</strong> on the Command Centre (OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM, or any OpenAI-compatible endpoint), or set <code>MOORCTL_LLM_API_KEY</code> on the server.</>
+              : <>The selected provider connection is not ready: its API key is missing. Edit it in <strong>Model Providers</strong> or choose another connection.</>}
           </Notice>
         </div>
       )}
       {providersLoaded && providers.length === 0 && envFallback?.configured && (
         <div style={{ marginBottom: 10 }}>
           <Notice tone="info">
-            Using the environment fallback provider ({envFallback.kind} · {envFallback.model || "no model"}). Add connections in <strong>Model providers</strong> to choose providers and models here.
+            Using the environment fallback provider ({envFallback.kind} · {envFallback.model || "no model"}). Use <strong>Connect a model</strong> on the Command Centre to choose providers and models here.
           </Notice>
         </div>
       )}
