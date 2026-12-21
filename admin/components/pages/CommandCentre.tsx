@@ -10,8 +10,10 @@ import { useConsole } from "@/contexts/ConsoleContext";
 import { PageHeader } from "@/components/PageHeader";
 import { Panel, Stat, extractErr, fmtCost, fmtDate, fmtDuration } from "@/components/ui";
 import { Badge, statusTone } from "@/components/control-plane/shared";
+import { ConnectModelModal } from "@/components/control-plane/ConnectModelModal";
+import { kindLabel, healthTone } from "@/components/control-plane/providerPresets";
 import {
-  ArrowRight, Bot, Cloud, Database, GitBranch, LayoutDashboard, Play, ScrollText, ShieldCheck, Users, Wrench,
+  ArrowRight, Bot, Cloud, Database, GitBranch, LayoutDashboard, Play, ScrollText, ShieldCheck, Star, Users, Wrench,
 } from "lucide-react";
 
 function timeAgo(iso: string | null | undefined): string {
@@ -48,7 +50,7 @@ const workspaceLink: React.CSSProperties = {
 };
 
 export function CommandCentre() {
-  const { overview } = useConsole();
+  const { overview, notify, reload } = useConsole();
   const { operator, runtime, catalog } = overview;
 
   const [ops, setOps] = useState<AgentOperationsSummary | null>(null);
@@ -62,6 +64,8 @@ export function CommandCentre() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [connectOpen, setConnectOpen] = useState(false);
+  const closeConnect = useCallback(() => setConnectOpen(false), []);
 
   const load = useCallback(async (spin = false) => {
     if (spin) setRefreshing(true);
@@ -97,6 +101,21 @@ export function CommandCentre() {
     return () => clearInterval(id);
   }, [load]);
 
+  // Light provider poll so health badges and default changes show up without a
+  // full dashboard reload (the background worker writes probe results).
+  useEffect(() => {
+    const id = setInterval(() => {
+      adminAPI.listProviders().then(r => setProviders(r.data.providers || [])).catch(() => undefined);
+    }, 8000);
+    return () => clearInterval(id);
+  }, []);
+
+  const handleProvidersChanged = useCallback(async () => {
+    await Promise.all([load(), reload()]);
+    // The worker probe usually lands a couple of seconds after the event.
+    setTimeout(() => { void load(); }, 4000);
+  }, [load, reload]);
+
   const counts = overview.security.totals;
   const pendingJobs = (jobCounts?.queued || 0) + (jobCounts?.running || 0);
   const pendingEvents = (eventCounts?.pending || 0) + (eventCounts?.processing || 0);
@@ -115,10 +134,10 @@ export function CommandCentre() {
 
   const actionCards: Array<{ href: string; title: string; body: string; icon: typeof Play; color: string }> = [
     { href: "/run", title: "Run an agent", body: "Execute an active agent with any provider connection.", icon: Play, color: "#2dd4bf" },
-    { href: "/providers", title: "Connect a model", body: "OpenAI, Anthropic, Gemini, vLLM, Ollama or any endpoint.", icon: Cloud, color: "#fb923c" },
     { href: "/operations?tab=agents", title: "Inspect agents", body: "Skills, AI permissions, teams and workflow sequences.", icon: Bot, color: "#fbbf24" },
     { href: "/audit", title: "Review audit", body: "Operator changes with before/after snapshots.", icon: ScrollText, color: "#60a5fa" },
   ];
+  const connectedProvider = defaultProvider;
 
   return (
     <div>
@@ -148,8 +167,49 @@ export function CommandCentre() {
               : "No failed traces, dead queues or unhealthy providers in the last 24 hours."}
           </div>
 
-          {/* Action cards: hairline + 2px rail, no fills, no gradients. */}
+          {/* Action cards: hairline + 2px rail, no fills, no gradients. The
+              model card comes first and doubles as connection status + the
+              quick connect entry point (no separate page needed). */}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 6, marginBottom: 9 }}>
+            <button
+              type="button"
+              onClick={() => setConnectOpen(true)}
+              className="card-link command-card"
+              title={connectedProvider ? "Add another model or change the default" : "Connect a model provider"}
+              style={{
+                borderLeft: "2px solid #fb923c", textAlign: "left", width: "100%", fontFamily: "inherit",
+                color: "inherit", cursor: "pointer",
+              }}
+            >
+              <Cloud size={16} style={{ color: "#fb923c", flexShrink: 0, marginTop: 1 }} />
+              {connectedProvider ? (
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span className="kv-label" style={{ display: "block", fontSize: 8.5, letterSpacing: "0.1em", marginBottom: 1 }}>Model connected</span>
+                  <span style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 12, fontWeight: 700 }}>{connectedProvider.name}</span>
+                    {connectedProvider.is_default
+                      ? <Badge tone="#60a5fa"><Star size={9} /> default</Badge>
+                      : <Badge tone="#fbbf24">not default</Badge>}
+                    <Badge tone={healthTone(connectedProvider.health_status)}>{connectedProvider.health_status}</Badge>
+                  </span>
+                  <span style={{ display: "block", fontSize: 10, color: "var(--text-secondary)", marginTop: 2, lineHeight: 1.4, fontFamily: "var(--font-mono)", wordBreak: "break-word" }}>
+                    {connectedProvider.default_model || connectedProvider.models[0] || "no default model"} · {kindLabel(connectedProvider.kind)}
+                  </span>
+                  <span style={{ display: "block", fontSize: 10, color: "var(--text-muted)", marginTop: 1, lineHeight: 1.4 }}>
+                    {providers.length > 1 ? `${providers.length} connections · ` : ""}Click to connect another or change the default.
+                  </span>
+                </span>
+              ) : (
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: 12, fontWeight: 700 }}>Connect a model</span>
+                  <span style={{ display: "block", fontSize: 10, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.4 }}>
+                    {operator.can_mutate
+                      ? "OpenAI, Anthropic, Gemini, vLLM, Ollama or any endpoint — connect right here."
+                      : "No model connected yet. Connecting requires Agent Operations."}
+                  </span>
+                </span>
+              )}
+            </button>
             {actionCards.map(card => {
               const Icon = card.icon;
               return (
@@ -163,6 +223,15 @@ export function CommandCentre() {
               );
             })}
           </div>
+
+          <ConnectModelModal
+            open={connectOpen}
+            canMutate={operator.can_mutate}
+            initialProviders={providers}
+            onClose={closeConnect}
+            onChanged={handleProvidersChanged}
+            notify={notify}
+          />
 
           {/* Runtime identity strip */}
           <section className="hairline-panel">
