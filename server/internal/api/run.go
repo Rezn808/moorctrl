@@ -13,13 +13,16 @@ import (
 )
 
 // handleRunAgent executes an active agent (optionally inside a team) through
-// the built-in runtime. The run is authorized by the control plane first, and
-// tools are filtered by the agent's effective permissions.
+// the built-in runtime using the selected provider connection (or the default
+// connection / environment fallback). The run is authorized by the control
+// plane first, and tools are filtered by the agent's effective permissions.
 func (s *Server) handleRunAgent(w http.ResponseWriter, r *http.Request) {
 	actx := authFrom(r.Context())
 	var req struct {
 		AgentID       string `json:"agent_id"`
 		TeamID        string `json:"team_id"`
+		ConnectionID  string `json:"connection_id"`
+		Model         string `json:"model"`
 		Prompt        string `json:"prompt"`
 		SessionID     string `json:"session_id"`
 		MaxIterations int    `json:"max_iterations"`
@@ -41,8 +44,18 @@ func (s *Server) handleRunAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		teamID = &parsed
 	}
+	var connectionID *uuid.UUID
+	if raw := strings.TrimSpace(req.ConnectionID); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "connection_id must be a valid UUID")
+			return
+		}
+		connectionID = &parsed
+	}
 	result, err := s.runner.Run(r.Context(), agent.RunRequest{
-		AgentID: agentID, TeamID: teamID, Prompt: req.Prompt, SessionID: req.SessionID,
+		AgentID: agentID, TeamID: teamID, ConnectionID: connectionID, Model: req.Model,
+		Prompt: req.Prompt, SessionID: req.SessionID,
 		ActorID: actx.claims.UserID, ActorEmail: actx.claims.Email, MaxIterations: req.MaxIterations,
 	})
 	if err != nil {
@@ -56,7 +69,7 @@ func (s *Server) handleRunAgent(w http.ResponseWriter, r *http.Request) {
 		case errors.As(err, &invalid):
 			writeErr(w, http.StatusBadRequest, invalid.Message)
 		case errors.Is(err, agent.ErrNotConfigured):
-			writeErr(w, http.StatusServiceUnavailable, agent.ErrNotConfigured.Error())
+			writeErr(w, http.StatusServiceUnavailable, err.Error())
 		case errors.Is(err, agent.ErrUpstream):
 			writeErr(w, http.StatusBadGateway, err.Error())
 		case errors.Is(err, agent.ErrNoFinalResponse):

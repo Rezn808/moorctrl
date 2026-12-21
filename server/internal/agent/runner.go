@@ -1,5 +1,5 @@
 // Package agent is the compact moorCtlr agent runtime: a permission-aware
-// OpenAI-compatible tool-calling loop with conversation turns, durable facts
+// multi-provider tool-calling loop with conversation turns, durable facts
 // and durable execution traces.
 package agent
 
@@ -17,17 +17,21 @@ import (
 
 	"github.com/moorctl/moorctl/internal/agent/tools"
 	"github.com/moorctl/moorctl/internal/controlplane"
+	"github.com/moorctl/moorctl/internal/secret"
 	"github.com/moorctl/moorctl/internal/store"
 )
 
 // Runtime sentinel errors mapped to HTTP responses by the API layer.
 var (
-	ErrNotConfigured   = errors.New("the agent runtime is not configured with a model provider; set MOORCTL_LLM_API_KEY (and MOORCTL_LLM_BASE_URL / MOORCTL_LLM_MODEL as needed)")
+	ErrNotConfigured   = errors.New("no model provider is configured; add a provider connection in the console or set MOORCTL_LLM_API_KEY")
 	ErrUpstream        = errors.New("model provider request failed")
 	ErrNoFinalResponse = errors.New("agent reached the maximum number of reasoning steps without a final answer")
 )
 
-var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$`)
+var (
+	sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$`)
+	modelIDPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$`)
+)
 
 // ValidationError is returned for caller-fixable run request problems.
 type ValidationError struct{ Message string }
@@ -51,10 +55,22 @@ func (e *AuthorizationError) Error() string {
 	return "agent is not authorized to run: " + strings.Join(e.Reasons, "; ")
 }
 
+// ProviderEnv is the environment-configured fallback provider. It is used only
+// when no provider connections are stored in the database.
+type ProviderEnv struct {
+	Kind    string
+	BaseURL string
+	APIKey  string
+	Model   string
+	Timeout time.Duration
+}
+
 // RunRequest describes one agent invocation.
 type RunRequest struct {
 	AgentID       uuid.UUID
 	TeamID        *uuid.UUID
+	ConnectionID  *uuid.UUID
+	Model         string
 	Prompt        string
 	SessionID     string
 	ActorID       uuid.UUID
@@ -80,6 +96,8 @@ type RunResult struct {
 	AgentName            string        `json:"agent_name"`
 	TeamID               string        `json:"team_id,omitempty"`
 	TeamName             string        `json:"team_name,omitempty"`
+	ConnectionID         string        `json:"connection_id,omitempty"`
+	ConnectionName       string        `json:"connection_name,omitempty"`
 	SessionID            string        `json:"session_id"`
 	Response             string        `json:"response"`
 	Model                string        `json:"model"`
@@ -96,28 +114,135 @@ type RunResult struct {
 	DurationMS           int64         `json:"duration_ms"`
 }
 
-// Runner executes agents through the configured model provider.
+// Runner executes agents through the resolved model provider connection.
 type Runner struct {
 	st            *store.Store
 	rec           *store.Recorder
-	llm           *LLMClient
 	registry      *tools.Registry
-	defaultModel  string
+	env           ProviderEnv
+	secrets       *secret.Box
 	maxIterations int
 }
 
 // NewRunner builds a runtime runner.
-func NewRunner(st *store.Store, rec *store.Recorder, llm *LLMClient, registry *tools.Registry, defaultModel string, maxIterations int) *Runner {
+func NewRunner(st *store.Store, rec *store.Recorder, registry *tools.Registry, env ProviderEnv, secrets *secret.Box, maxIterations int) *Runner {
 	if maxIterations <= 0 || maxIterations > 20 {
 		maxIterations = 6
 	}
+	if env.Timeout <= 0 {
+		env.Timeout = 60 * time.Second
+	}
+	env.Kind = NormalizeKind(env.Kind)
+	env.BaseURL = strings.TrimRight(strings.TrimSpace(env.BaseURL), "/")
+	env.APIKey = strings.TrimSpace(env.APIKey)
 	return &Runner{
-		st: st, rec: rec, llm: llm, registry: registry,
-		defaultModel: strings.TrimSpace(defaultModel), maxIterations: maxIterations,
+		st: st, rec: rec, registry: registry, env: env, secrets: secrets, maxIterations: maxIterations,
 	}
 }
 
-func (r *Runner) provider() string { return "openai-compatible" }
+type resolvedProvider struct {
+	kind           string
+	baseURL        string
+	apiKey         string
+	model          string
+	connectionID   string
+	connectionName string
+	fromEnv        bool
+}
+
+// resolveProvider picks the provider connection for one run:
+//  1. an explicit connection_id from the run request;
+//  2. otherwise the default provider connection (or the first/only one);
+//  3. otherwise the environment fallback (MOORCTL_LLM_* variables).
+//
+// The model is chosen in this order: run request override, agent model
+// override, the connection's default model, the environment default model.
+func (r *Runner) resolveProvider(ctx context.Context, connectionID *uuid.UUID, reqModel, agentModel string) (*resolvedProvider, error) {
+	var conn *store.ProviderConnection
+	if connectionID != nil && *connectionID != uuid.Nil {
+		loaded, err := r.st.GetProviderConnection(ctx, *connectionID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, invalidf("provider connection not found")
+		}
+		if err != nil {
+			return nil, err
+		}
+		conn = loaded
+	} else {
+		connections, err := r.st.ListProviderConnections(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if len(connections) > 0 {
+			picked := connections[0]
+			for _, candidate := range connections {
+				if candidate.IsDefault {
+					picked = candidate
+					break
+				}
+			}
+			conn = &picked
+		}
+	}
+
+	rp := resolvedProvider{kind: KindOpenAICompatible}
+	if conn != nil {
+		rp.kind = NormalizeKind(conn.Kind)
+		rp.baseURL = conn.BaseURL
+		rp.connectionID = conn.ID
+		rp.connectionName = conn.Name
+		if conn.APIKeyCiphertext != "" {
+			if r.secrets == nil {
+				return nil, fmt.Errorf("%w: provider connection %q has a saved API key but no encryption key is configured", ErrNotConfigured, conn.Name)
+			}
+			plain, err := r.secrets.Open(conn.APIKeyCiphertext)
+			if err != nil {
+				return nil, fmt.Errorf("%w: the saved API key for provider connection %q could not be decrypted; re-save it in Model providers", ErrNotConfigured, conn.Name)
+			}
+			rp.apiKey = plain
+		}
+	} else {
+		rp.kind = NormalizeKind(r.env.Kind)
+		rp.baseURL = r.env.BaseURL
+		rp.apiKey = r.env.APIKey
+		rp.connectionName = "Environment"
+		rp.fromEnv = true
+	}
+
+	model := strings.TrimSpace(reqModel)
+	if model == "" {
+		model = strings.TrimSpace(agentModel)
+	}
+	if model == "" {
+		if conn != nil {
+			model = strings.TrimSpace(conn.DefaultModel)
+		} else {
+			model = strings.TrimSpace(r.env.Model)
+		}
+	}
+	if model == "" {
+		return nil, invalidf("no model specified: choose a model in the run request or set a default model on the provider connection")
+	}
+	if !modelIDPattern.MatchString(model) {
+		return nil, invalidf("model must be 1-120 characters of letters, digits, dot, dash, colon, slash or underscore")
+	}
+	rp.model = model
+
+	if rp.baseURL == "" {
+		return nil, fmt.Errorf("%w: provider connection %q has no base URL", ErrNotConfigured, rp.connectionName)
+	}
+	if rp.kind == KindAnthropic {
+		if rp.apiKey == "" {
+			return nil, fmt.Errorf("%w: API key missing for provider connection %q (Anthropic)", ErrNotConfigured, rp.connectionName)
+		}
+	} else if strings.Contains(strings.ToLower(rp.baseURL), "api.openai.com") && rp.apiKey == "" {
+		if rp.fromEnv {
+			return nil, ErrNotConfigured
+		}
+		return nil, fmt.Errorf("%w: API key missing for provider connection %q; add it in Model providers", ErrNotConfigured, rp.connectionName)
+	}
+	return &rp, nil
+}
 
 // Run authorizes and executes one agent invocation. Authorization is resolved
 // from the current control-plane state on every run; tools are filtered by the
@@ -181,16 +306,13 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		return nil, &AuthorizationError{Reasons: decision.Reasons, Decision: decision}
 	}
 
-	model := strings.TrimSpace(agentRecord.Model)
-	if model == "" {
-		model = r.defaultModel
+	rp, err := r.resolveProvider(ctx, req.ConnectionID, req.Model, agentRecord.Model)
+	if err != nil {
+		return nil, err
 	}
-	if model == "" || r.llm == nil || r.llm.HTTP == nil || r.llm.BaseURL == "" {
-		return nil, ErrNotConfigured
-	}
-	if strings.Contains(r.llm.BaseURL, "api.openai.com") && r.llm.APIKey == "" {
-		return nil, ErrNotConfigured
-	}
+	model := rp.model
+	providerKind := NormalizeKind(rp.kind)
+	client := NewLLMClient(providerKind, rp.baseURL, rp.apiKey, r.env.Timeout)
 
 	// Effective permissions and tool availability.
 	permSet := map[string]bool{}
@@ -254,13 +376,15 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		Input: map[string]any{
 			"agent_id": agentRecord.ID, "agent_key": agentRecord.Key, "agent_name": agentRecord.Name,
 			"team_id": teamIDStr, "session_id": sessionID, "prompt": prompt,
+			"provider": providerKind, "connection_id": rp.connectionID, "connection_name": rp.connectionName,
 			"skills": decision.EffectiveSkills, "permissions": decision.EffectivePermissions,
 		},
 	})
 
 	result := &RunResult{
 		TraceID: traceID, AgentID: agentRecord.ID, AgentKey: agentRecord.Key, AgentName: agentRecord.Name,
-		TeamID: teamIDStr, SessionID: sessionID, Model: model, Provider: r.provider(),
+		TeamID: teamIDStr, ConnectionID: rp.connectionID, ConnectionName: rp.connectionName,
+		SessionID: sessionID, Model: model, Provider: providerKind,
 		Autonomy: agentRecord.Autonomy, ApprovalRequired: decision.ApprovalRequired,
 		EffectivePermissions: append([]string{}, decision.EffectivePermissions...),
 		EffectiveSkills:      append([]string{}, decision.EffectiveSkills...),
@@ -289,13 +413,14 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		iterations = iter
 		modelSpan := trace.StartSpan(ctx, "model_call", "model.call", map[string]any{
 			"iteration": iter, "message_count": len(messages), "tool_count": len(toolDefs),
+			"provider": providerKind, "model": model,
 		})
 		callStarted := time.Now()
-		resp, callErr := r.llm.Chat(ctx, ChatRequest{
+		resp, callErr := client.Chat(ctx, ChatRequest{
 			Model: model, Messages: messages, Tools: toolDefs, MaxTokens: 1500, Temperature: 0.2,
 		})
 		if callErr != nil {
-			modelSpan.RecordModelCall(ctx, r.provider(), model, PromptVersion, 0, 0, 0, time.Since(callStarted), callErr)
+			modelSpan.RecordModelCall(ctx, providerKind, model, PromptVersion, 0, 0, 0, time.Since(callStarted), callErr)
 			modelSpan.End(ctx, map[string]any{"error": "model call failed"}, callErr)
 			trace.Finish(ctx, map[string]any{"iterations": iterations, "tool_calls": len(result.ToolCalls)}, callErr)
 			log.Printf("[agent] model call failed (trace %s): %v", traceID, callErr)
@@ -307,7 +432,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		}
 		result.Model = modelName
 		cost := EstimateCost(modelName, resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
-		modelSpan.RecordModelCall(ctx, r.provider(), modelName, PromptVersion,
+		modelSpan.RecordModelCall(ctx, providerKind, modelName, PromptVersion,
 			resp.Usage.PromptTokens, resp.Usage.CompletionTokens, cost, time.Since(callStarted), nil)
 		trace.AddUsage(resp.Usage.TotalTokens, cost)
 		modelSpan.End(ctx, map[string]any{

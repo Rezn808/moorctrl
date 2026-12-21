@@ -11,8 +11,9 @@ moorCtlr/
 │       ├── auth/           bcrypt passwords + HS256 JWT tokens
 │       ├── access/         console tab catalog + effective operator access
 │       ├── controlplane/   pure catalog + evaluation engine (no I/O)
-│       ├── agent/          OpenAI-compatible tool-calling runtime
+│       ├── agent/          multi-provider tool-calling runtime (OpenAI-compatible + Anthropic)
 │       │   └── tools/      permissioned built-in tools + SSRF-safe web access
+│       ├── secret/         AES-256-GCM encryption for provider API keys
 │       ├── store/          PostgreSQL persistence, migrations, traces, telemetry
 │       └── api/            HTTP handlers, middleware, authorization checks
 ├── admin/                  Next.js 15 console (React 19, TypeScript)
@@ -27,7 +28,8 @@ Data flows in one direction: the admin console talks JSON over HTTP to the Go se
 - **`internal/controlplane`** is pure and deterministic. It owns the static catalogs (11 stages, AI permissions, autonomy levels, orchestration modes, block types, guardrails, channels, action types, built-in skills) and the evaluation rules (`EvaluateAgent`, `EvaluateTeam`, `Authorize`). Because it has no database or HTTP dependency it is heavily unit tested and shared by the simulator, the handlers and the runtime.
 - **`internal/access`** models human access as four console tabs: `agent:/operations`, `agent:/policies`, `agent:/runs`, `agent:/audit`. Super admins implicitly hold all tabs. It also decides whether an operator may grant a given AI permission.
 - **`internal/store`** owns the PostgreSQL schema (embedded SQL migrations applied on start), control-plane read/write queries, operator accounts, the audit log, traces/spans/model calls and memory (conversation turns + durable facts).
-- **`internal/agent`** is the compact runtime: an OpenAI-compatible `/chat/completions` client, a system-prompt builder, a bounded tool-calling loop, cost estimation and trace instrumentation. `internal/agent/tools` is the tool registry; each tool declares the AI permissions it requires.
+- **`internal/agent`** is the compact runtime: provider transports for any OpenAI-compatible endpoint (`/chat/completions` with function calling) and for the native Anthropic Messages API (`/v1/messages` with `tool_use` / `tool_result` blocks), a system-prompt builder, a bounded tool-calling loop, model discovery, cost estimation and trace instrumentation. `internal/agent/tools` is the tool registry; each tool declares the AI permissions it requires.
+- **`internal/secret`** is a small AES-256-GCM box used to encrypt provider API keys at rest. Keys are decrypted only in memory when a run or model discovery needs them.
 - **`internal/api`** exposes the JSON API. Middleware order (outermost first): panic recovery → CORS → request logging → router. Protected routes additionally run `middlewareAuth`, which validates the JWT and loads the operator's *current* effective access from the database on every request.
 
 ## Data model
@@ -45,7 +47,8 @@ Data flows in one direction: the admin console talks JSON over HTTP to the Go se
 | `agent_model_calls` | One row per provider call with provider/model, token usage, cost estimate, duration, status. |
 | `agent_turns` | Conversation turns scoped to an agent and session id. |
 | `agent_memories` | Durable facts scoped to an agent, unique by normalized key. |
-| `agent_meta` | Internal bookkeeping (for example whether the demo workspace was seeded). |
+| `agent_provider_connections` | Model provider connections: name, kind (`openai-compatible` or `anthropic`), base URL, encrypted API key + masked hint, model list, default model and default flag. |
+| `agent_meta` | Internal bookkeeping (demo seed marker, local fallback encryption key in ephemeral development mode). |
 
 Migrations live in `server/internal/store/migrations/` and are applied in filename order inside individual transactions. Applied versions are recorded in `schema_migrations`.
 
@@ -87,13 +90,23 @@ For external actions, `approval_required` is true when either the agent or team 
 1. **Request validation** — prompt required, ≤ 8,000 characters; session id ≤ 80 characters; iterations bounded.
 2. **Fresh authorization** — the runner loads the current control-plane snapshot and calls `Authorize` with the agent (and optional team). The run is denied unless the target is active, any team context is active, and the agent has at least one effective skill.
 3. **Tool filtering** — the runtime builds the model-facing tool list from the registry, including a tool only when every required permission is in the decision's effective permission set.
-4. **Context assembly** — the system prompt combines the agent's role/description/instructions, effective skills, autonomy + combined guardrails, available tools, and relevant durable facts. The last 12 conversation turns for the agent + session are replayed as chat history. Facts matching the prompt's keywords are injected.
-5. **Trace start** — a durable root trace (`kind=agent.run`) is opened and the user turn is stored.
-6. **Tool-calling loop** (bounded by `MOORCTL_MAX_AGENT_ITERATIONS`):
+4. **Provider resolution** — the run picks a provider connection: an explicit `connection_id`, otherwise the default stored connection, otherwise the environment fallback (`MOORCTL_LLM_*`). The model comes from the run request override, then the agent's model override, then the connection's default model, then the environment default model. A stored connection's API key is decrypted in memory; unusable configurations fail closed with HTTP 503.
+5. **Context assembly** — the system prompt combines the agent's role/description/instructions, effective skills, autonomy + combined guardrails, available tools, and relevant durable facts. The last 12 conversation turns for the agent + session are replayed as chat history. Facts matching the prompt's keywords are injected.
+6. **Trace start** — a durable root trace (`kind=agent.run`) is opened and the user turn is stored. The trace input records the provider kind, connection id/name, model and prompt — never credentials.
+7. **Tool-calling loop** (bounded by `MOORCTL_MAX_AGENT_ITERATIONS`):
    - Each provider call creates a `model_call` span and a model-call row with token usage and estimated cost.
    - If the model returns tool calls, the assistant message is appended and each call runs under its own span (stage `tool`, `retrieval` or `learning`). A tool that was not offered is refused even if the model asks for it. Tool panics are recovered; errors are returned to the model as `Error: …` text.
    - When the model returns a final message without tool calls, the loop ends.
-7. **Completion** — the assistant turn is stored, the trace is finished with totals and output, and the result is returned with the trace id, response, tool calls, tokens, cost estimate and duration.
+8. **Completion** — the assistant turn is stored, the trace is finished with totals and output, and the result is returned with the trace id, connection/provider/model, response, tool calls, tokens, cost estimate and duration.
+
+### Provider transports
+
+The runtime keeps one provider-neutral message stack (`system`, `user`, `assistant` with optional tool calls, `tool` results) and translates it per connection kind:
+
+- **OpenAI-compatible** sends the messages as-is with `tools` / `tool_choice: "auto"` to `{base_url}/chat/completions`, and lists models from `{base_url}/models`. This covers OpenAI, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Google Gemini's OpenAI-compatible layer, vLLM, Ollama, LM Studio, llama.cpp and LiteLLM.
+- **Anthropic** converts messages to alternating `user` / `assistant` content blocks with a top-level `system` prompt: assistant tool calls become `tool_use` blocks, tool results become `tool_result` blocks in a following user turn, tools are sent with `input_schema`, and `tool_use` response blocks are normalized back into tool calls. It calls `{base_url}/v1/messages` with `x-api-key` and `anthropic-version` headers and lists models from `/v1/models`.
+
+Both transports report token usage and an estimated cost (list-price estimates for common hosted models; local/unknown models estimate at zero).
 
 Provider failures mark the trace and span as failed and return HTTP 502. Reaching the iteration limit without a final answer marks the trace failed and returns HTTP 422.
 
@@ -130,9 +143,10 @@ Publishing fails with HTTP 409 and the list of blocking issues. Editing a publis
 
 ## Admin console
 
-The Next.js app is a single console page (`/`) with seven tabs driven by the operator's console tabs:
+The Next.js app is a single console page (`/`) with eight tabs driven by the operator's console tabs:
 
-- **Runs & telemetry** — run console, trace health, workflow stage view for a selected trace, topology, model/tool telemetry, trace archive, sessions/turns, memory explorer and the runtime tool list.
+- **Runs & telemetry** — run console (agent, provider connection, model input with suggestions, team context, session), trace health, workflow stage view for a selected trace, topology, model/tool telemetry, trace archive, sessions/turns, memory explorer and the runtime tool list.
+- **Model providers** — provider connection manager with presets (OpenAI, Anthropic, Gemini, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Ollama, vLLM, LM Studio, custom), base URL, write-only API key field, model discovery, manual model chips, default model, default connection, and environment fallback status.
 - **AI agents**, **Skills**, **AI teams**, **Workflows & blocks** — the control plane editors with live evaluation and publish checks.
 - **Security & AI permissions** — operator authority, permission simulator, AI permission catalog, security rules and (for super admins) operator management.
 - **Audit log** — filterable audit trail with before/after snapshots.

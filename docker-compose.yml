@@ -20,6 +20,7 @@ services:
       MOORCTL_APP_ENV: ${MOORCTL_APP_ENV:-development}
       MOORCTL_DATABASE_URL: postgres://moorctl:${MOORCTL_DB_PASSWORD:-moorctl}@db:5432/moorctl?sslmode=disable
       MOORCTL_JWT_SECRET: ${MOORCTL_JWT_SECRET:-}
+      MOORCTL_SECRET_KEY: ${MOORCTL_SECRET_KEY:-}
       MOORCTL_ADMIN_EMAIL: ${MOORCTL_ADMIN_EMAIL:-admin@moorctl.local}
       MOORCTL_ADMIN_PASSWORD: ${MOORCTL_ADMIN_PASSWORD:?set MOORCTL_ADMIN_PASSWORD in .env (minimum 8 characters)}
       MOORCTL_ALLOWED_ORIGINS: ${MOORCTL_ALLOWED_ORIGINS:-http://localhost:3000}

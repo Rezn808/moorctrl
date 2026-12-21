@@ -63,7 +63,11 @@ The complete read model used by the console:
     "tools": [{ "name": "fetch_url", "description": "…", "required_permissions": ["ai:research.web"] }],
     "runtime_capabilities": ["chat", "tool_calling", "…"],
     "memory_scopes": ["conversation", "facts"],
-    "llm_configured": true
+    "llm_configured": true,
+    "connection_id": "uuid-of-default-connection",
+    "connection_name": "Local vLLM",
+    "providers_count": 1,
+    "from_environment": false
   },
   "operator": {
     "user_id": "uuid", "email": "…", "is_super_admin": true, "can_mutate": true,
@@ -250,6 +254,88 @@ Response (`AuthorizationDecision`):
 }
 ```
 
+## Model providers
+
+Provider connections let operators configure any OpenAI-compatible endpoint or a native Anthropic endpoint from the console. API keys are **write-only**: they are encrypted at rest with AES-256-GCM and never returned — responses only include `has_api_key` and a masked `api_key_hint` (last four characters). Listing requires any console tab; creating, updating, deleting and model discovery require `agent:/operations`. Stored connections take precedence over the `MOORCTL_LLM_*` environment fallback.
+
+Connection object (`Provider`):
+
+```jsonc
+{
+  "id": "uuid", "name": "Local vLLM",
+  "kind": "openai-compatible",          // or "anthropic"
+  "base_url": "http://localhost:8000/v1",
+  "has_api_key": true, "api_key_hint": "…9876",   // never the key itself
+  "models": ["qwen2.5-14b-instruct", "llama-3.1-8b-instruct"],
+  "default_model": "qwen2.5-14b-instruct",
+  "is_default": true,
+  "created_at": "…", "updated_at": "…"
+}
+```
+
+### `GET /api/admin/agent/providers`
+
+```jsonc
+{
+  "providers": [ /* Provider objects, default first */ ],
+  "env_fallback": {
+    "configured": true, "kind": "openai-compatible",
+    "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini", "has_api_key": true
+  }
+}
+```
+
+### `POST /api/admin/agent/providers`
+
+```json
+{
+  "name": "Local vLLM",
+  "kind": "openai-compatible",
+  "base_url": "http://localhost:8000/v1",
+  "api_key": "optional-secret",
+  "models": ["qwen2.5-14b-instruct", "llama-3.1-8b-instruct"],
+  "default_model": "qwen2.5-14b-instruct",
+  "is_default": true
+}
+```
+
+- `kind`: `openai-compatible` (default) or `anthropic`.
+- `base_url` must be an `http(s)` URL without embedded credentials, query string or fragment; trailing slashes are trimmed. For Anthropic, both `https://api.anthropic.com` and `https://api.anthropic.com/v1` work.
+- `api_key` is optional (keyless local servers). It is encrypted before storage and never returned. At runtime, Anthropic connections and `api.openai.com` require a key; other OpenAI-compatible endpoints may be keyless.
+- `models`: up to 100 unique ids matching `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$`.
+- `default_model`: optional; if it is not in `models` it is appended automatically.
+- `is_default`: the first connection always becomes the default; setting `true` clears the flag on others.
+- Names are unique case-insensitively (409 on conflict).
+- `201 Created` → `{"provider": Provider}`.
+
+### `PATCH /api/admin/agent/providers/{id}`
+
+Partial update of the same fields plus `clear_api_key`:
+
+- Omit `api_key` to keep the stored key; send a non-empty `api_key` to replace it; send `"clear_api_key": true` to remove it. Sending both a key and `clear_api_key` returns 400.
+- `"is_default": true` promotes this connection to default. There is no way to unset the only default directly — deleting the default promotes the oldest remaining connection.
+- Returns `{"provider": Provider}`.
+
+### `DELETE /api/admin/agent/providers/{id}`
+
+Deletes the connection. When the default is deleted, the oldest remaining connection becomes the default. Returns `{"ok": true}`; 404 if missing.
+
+### `POST /api/admin/agent/providers/discover`
+
+Asks a provider for its model ids (`GET {base_url}/models` for OpenAI-compatible, `GET /v1/models` for Anthropic), sorted and deduplicated. Nothing is persisted.
+
+```json
+{
+  "provider_id": "optional-uuid-of-saved-connection",
+  "kind": "openai-compatible",
+  "base_url": "http://localhost:8000/v1",
+  "api_key": "optional-ad-hoc-key"
+}
+```
+
+- When `provider_id` is supplied, omitted `kind`/`base_url` fall back to the stored connection and an omitted `api_key` reuses the stored (decrypted) key only if the requested `kind` and `base_url` still match the stored connection; for a different endpoint, enter the key explicitly so a saved secret is never sent to another host.
+- Returns `{"models": ["…"]}`. Provider errors (bad key, unreachable host, unsupported endpoint) return `502` with an explanatory error.
+
 ## Runtime
 
 ### `POST /api/admin/agent/run`
@@ -260,22 +346,28 @@ Requires `agent:/operations`.
 {
   "agent_id": "uuid",
   "team_id": "optional-uuid",
+  "connection_id": "optional-uuid",
+  "model": "optional-model-id",
   "prompt": "Remember that my preferred currency is EUR.",
   "session_id": "console",
   "max_iterations": 6
 }
 ```
 
-`200 OK`
+Provider and model resolution on every run:
+
+1. Provider: `connection_id` when supplied → otherwise the default stored connection → otherwise the environment fallback (`MOORCTL_LLM_*`).
+2. Model: request `model` → agent's model override → connection's default model → environment default model.
 
 ```jsonc
 {
   "trace_id": "uuid", "status": "succeeded",
   "agent_id": "uuid", "agent_key": "research-analyst", "agent_name": "Analyst",
   "team_id": "uuid", "team_name": "Research pod",
+  "connection_id": "uuid", "connection_name": "Local vLLM",
   "session_id": "console",
   "response": "Done. Stored fact \"preferred_currency\".",
-  "model": "gpt-4o-mini", "provider": "openai-compatible",
+  "model": "qwen2.5-14b-instruct", "provider": "openai-compatible",
   "autonomy": "draft_only", "approval_required": false,
   "effective_permissions": ["ai:memory.read", "ai:memory.write", "ai:research.web"],
   "effective_skills": ["memory.recall", "web.research", "memory.capture"],
@@ -292,12 +384,13 @@ Error responses:
 
 | Status | Meaning |
 | --- | --- |
-| `400` | Invalid JSON/UUID, empty or oversized prompt, invalid session id or iteration count. |
+| `400` | Invalid JSON/UUID, empty or oversized prompt, invalid session id or iteration count, unknown `connection_id`, invalid `model`, or no model could be resolved. |
 | `403` | Control-plane authorization denied. Body: `{"error": "agent is not authorized to run", "reasons": [...], "decision": AuthorizationDecision}`. |
 | `502` | The model provider request failed. The trace is marked failed. |
-| `503` | No model provider configured (for `api.openai.com` a key is required; keyless local endpoints are allowed). |
+| `503` | No usable provider (none configured, missing API key, or a saved key that cannot be decrypted). The error message explains which connection needs attention. |
 | `422` | The agent reached the maximum number of reasoning steps without a final answer. |
 | `408` | The run was cancelled or timed out. |
+
 
 ## Telemetry, traces, memory and audit
 
@@ -384,6 +477,22 @@ TOKEN=$(curl -s -X POST $API/auth/login -H 'Content-Type: application/json' \
 
 # Overview
 curl -s $API/admin/agent/control-plane -H "Authorization: Bearer $TOKEN" | jq '.agents[].name'
+
+# Add a keyless local vLLM connection and discover its models
+PROVIDER_ID=$(curl -s -X POST $API/admin/agent/providers -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{
+    "name": "Local vLLM", "kind": "openai-compatible",
+    "base_url": "http://localhost:8000/v1", "models": ["qwen2.5-14b-instruct"], "default_model": "qwen2.5-14b-instruct"
+  }' | jq -r '.provider.id')
+curl -s -X POST $API/admin/agent/providers/discover -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"provider_id\":\"$PROVIDER_ID\"}" | jq '.models'
+
+# Run an agent with a specific connection and model
+curl -s -X POST $API/admin/agent/run -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{
+    \"agent_id\": \"<agent-uuid>\", \"connection_id\": \"$PROVIDER_ID\",
+    \"model\": \"qwen2.5-14b-instruct\", \"prompt\": \"Say hello\"
+  }" | jq '{response, model, provider, connection_name}'
 
 # Create a draft agent
 curl -s -X POST $API/admin/agent/control-plane/agents -H "Authorization: Bearer $TOKEN" \

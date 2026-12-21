@@ -65,7 +65,7 @@ func (s *Server) handleOperations(w http.ResponseWriter, r *http.Request) {
 		"service": map[string]any{
 			"name": "moorctl", "version": Version, "uptime_seconds": int64(time.Since(s.started).Seconds()),
 		},
-		"runtime":      s.runtimeIdentity(),
+		"runtime":      s.runtimeIdentity(r.Context()),
 		"traces":       data.Traces,
 		"kinds":        data.Kinds,
 		"stages":       data.Stages,

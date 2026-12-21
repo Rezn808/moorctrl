@@ -22,6 +22,7 @@ import (
 	"github.com/moorctl/moorctl/internal/api"
 	"github.com/moorctl/moorctl/internal/auth"
 	"github.com/moorctl/moorctl/internal/config"
+	"github.com/moorctl/moorctl/internal/secret"
 	"github.com/moorctl/moorctl/internal/store"
 )
 
@@ -31,12 +32,15 @@ type capturedLLMRequest struct {
 	Model     string
 	ToolNames []string
 	Messages  []map[string]any
+	Auth      string
 }
 
 type fakeLLM struct {
-	mu       sync.Mutex
-	requests []capturedLLMRequest
-	apiKey   string
+	mu            sync.Mutex
+	requests      []capturedLLMRequest
+	apiKey        string
+	models        []string
+	lastModelsGet string
 }
 
 func (f *fakeLLM) lastRequest() capturedLLMRequest {
@@ -49,12 +53,27 @@ func (f *fakeLLM) lastRequest() capturedLLMRequest {
 }
 
 func (f *fakeLLM) handler(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/v1/chat/completions" {
-		http.NotFound(w, r)
-		return
-	}
 	if f.apiKey != "" && r.Header.Get("Authorization") != "Bearer "+f.apiKey {
 		http.Error(w, `{"error":"bad key"}`, http.StatusUnauthorized)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+		f.mu.Lock()
+		f.lastModelsGet = r.Header.Get("Authorization")
+		models := f.models
+		f.mu.Unlock()
+		if len(models) == 0 {
+			models = []string{"conn-model-a", "conn-model-b"}
+		}
+		data := []map[string]any{}
+		for _, id := range models {
+			data = append(data, map[string]any{"id": id})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+		return
+	}
+	if r.URL.Path != "/v1/chat/completions" {
+		http.NotFound(w, r)
 		return
 	}
 	var req struct {
@@ -70,7 +89,7 @@ func (f *fakeLLM) handler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	captured := capturedLLMRequest{Model: req.Model, Messages: req.Messages}
+	captured := capturedLLMRequest{Model: req.Model, Messages: req.Messages, Auth: r.Header.Get("Authorization")}
 	for _, t := range req.Tools {
 		captured.ToolNames = append(captured.ToolNames, t.Function.Name)
 	}
@@ -91,14 +110,14 @@ func (f *fakeLLM) handler(w http.ResponseWriter, r *http.Request) {
 
 	writeFinal := func(content string) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"model":   "gpt-4o-mini",
+			"model":   req.Model,
 			"choices": []map[string]any{{"message": map[string]any{"role": "assistant", "content": content}}},
 			"usage":   map[string]any{"prompt_tokens": 50, "completion_tokens": 10, "total_tokens": 60},
 		})
 	}
 	writeToolCall := func(id, name, args string) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"model": "gpt-4o-mini",
+			"model": req.Model,
 			"choices": []map[string]any{{"message": map[string]any{
 				"role": "assistant", "content": nil,
 				"tool_calls": []map[string]any{{"id": id, "type": "function", "function": map[string]any{"name": name, "arguments": args}}},
@@ -217,9 +236,16 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	tokens := auth.NewTokenService(cfg.JWTSecret, cfg.TokenTTL)
 	rec := store.NewRecorder(st.DB)
-	llm := agent.NewLLMClient(cfg.LLMBaseURL, cfg.LLMAPIKey, cfg.LLMTimeout)
-	runner := agent.NewRunner(st, rec, llm, tools.DefaultRegistry(), cfg.LLMModel, cfg.MaxAgentIterations)
-	server := api.New(cfg, st, tokens, runner)
+	box, err := secret.NewBox("integration-test-secret-key-material")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := agent.ProviderEnv{
+		Kind: agent.KindOpenAICompatible, BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey,
+		Model: cfg.LLMModel, Timeout: cfg.LLMTimeout,
+	}
+	runner := agent.NewRunner(st, rec, tools.DefaultRegistry(), env, box, cfg.MaxAgentIterations)
+	server := api.New(cfg, st, tokens, runner, box)
 	httpServer := httptest.NewServer(server.Router())
 	t.Cleanup(httpServer.Close)
 

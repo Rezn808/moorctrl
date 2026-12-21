@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -24,7 +25,7 @@ func cpSecurityRules() []string {
 		"execute_auto autonomy and waiving require_human_approval are super-admin only. Content publishing always requires human approval.",
 		"A team ceiling can only restrict member permissions (intersection); it never grants capabilities a member does not hold.",
 		"Paused, draft and archived agents or teams fail closed in every authorization check and runtime run.",
-		"Provider credentials stay in environment configuration or your own secret store; the control plane never stores secrets.",
+		"Provider API keys added in Model providers are encrypted at rest (AES-256-GCM) and never returned by the API; they are decrypted only in memory for provider calls. Environment credentials remain the fallback when no connection is configured.",
 		"The control plane is necessary but not sufficient: runtime runs only expose tools their effective permissions allow, and external actions remain gated by your approval and guardrail rules.",
 		"Every control-plane mutation writes before/after snapshots to the audit log.",
 	}
@@ -69,7 +70,9 @@ func checkCPPermissionsGrantable(eff access.Effective, keys []string) error {
 	return nil
 }
 
-// runtimeIdentity describes the built-in runtime for the overview payload.
+// runtimeIdentity describes the built-in runtime and its active provider for
+// the overview payload. Stored provider connections take precedence over the
+// environment fallback.
 type runtimeIdentity struct {
 	Name                string          `json:"name"`
 	Provider            string          `json:"provider"`
@@ -79,22 +82,50 @@ type runtimeIdentity struct {
 	RuntimeCapabilities []string        `json:"runtime_capabilities"`
 	MemoryScopes        []string        `json:"memory_scopes"`
 	LLMConfigured       bool            `json:"llm_configured"`
+	ConnectionID        string          `json:"connection_id,omitempty"`
+	ConnectionName      string          `json:"connection_name,omitempty"`
+	ProvidersCount      int             `json:"providers_count"`
+	FromEnvironment     bool            `json:"from_environment"`
 }
 
-func (s *Server) runtimeIdentity() runtimeIdentity {
+func (s *Server) runtimeIdentity(ctx context.Context) runtimeIdentity {
 	registry := tools.DefaultRegistry()
-	return runtimeIdentity{
-		Name:          "moorctl-runtime",
-		Provider:      "openai-compatible",
-		Model:         s.cfg.LLMModel,
-		PromptVersion: agent.PromptVersion,
-		Tools:         registry.Summaries(),
+	ri := runtimeIdentity{
+		Name:            "moorctl-runtime",
+		Provider:        agent.KindOpenAICompatible,
+		Model:           s.cfg.LLMModel,
+		PromptVersion:   agent.PromptVersion,
+		Tools:           registry.Summaries(),
+		ConnectionName:  "Environment",
+		FromEnvironment: true,
 		RuntimeCapabilities: []string{
 			"chat", "tool_calling", "approval_gates", "conversation_memory", "durable_facts", "execution_traces",
 		},
 		MemoryScopes:  []string{"conversation", "facts"},
-		LLMConfigured: s.cfg.LLMConfigured(),
+		LLMConfigured: agent.ProviderUsable(agent.KindOpenAICompatible, s.cfg.LLMBaseURL, s.cfg.LLMAPIKey != ""),
 	}
+	connections, err := s.st.ListProviderConnections(ctx)
+	if err != nil || len(connections) == 0 {
+		return ri
+	}
+	picked := connections[0]
+	for _, candidate := range connections {
+		if candidate.IsDefault {
+			picked = candidate
+			break
+		}
+	}
+	ri.ProvidersCount = len(connections)
+	ri.ConnectionID = picked.ID
+	ri.ConnectionName = picked.Name
+	ri.Provider = agent.NormalizeKind(picked.Kind)
+	ri.FromEnvironment = false
+	ri.Model = picked.DefaultModel
+	if ri.Model == "" && len(picked.Models) > 0 {
+		ri.Model = picked.Models[0]
+	}
+	ri.LLMConfigured = agent.ProviderUsable(picked.Kind, picked.BaseURL, picked.APIKeyCiphertext != "")
+	return ri
 }
 
 // handleCPOverview returns the complete control-plane read model: catalog,
@@ -173,7 +204,7 @@ func (s *Server) handleCPOverview(w http.ResponseWriter, r *http.Request) {
 		"generated_at":   time.Now().UTC(),
 		"policy_version": controlplane.PolicyVersion,
 		"binding_note":   controlPlaneBindingNote,
-		"runtime":        s.runtimeIdentity(),
+		"runtime":        s.runtimeIdentity(r.Context()),
 		"operator":       op,
 		"catalog": map[string]any{
 			"stages":              controlplane.Stages(),

@@ -93,7 +93,9 @@ draft ──▶ active ──▶ paused ──▶ active
 - An agent must have at least one effective skill to run.
 - The model is only sent tool definitions whose required permissions are all in the effective (team-scoped) permission set. If a model asks for any other tool anyway, the call is refused, recorded as a failed span, and returned to the model as an error string.
 - An empty tool set is valid: the agent answers without tools.
-- Provider credentials are read from environment variables only (`MOORCTL_LLM_API_KEY`, `MOORCTL_LLM_BASE_URL`). They are never stored in the database, returned by the API, or written to traces. The API only reports whether a provider is configured.
+- **Provider resolution** happens on every run: an explicit `connection_id` from the request, otherwise the default provider connection (or the first/only one), otherwise the environment fallback (`MOORCTL_LLM_BASE_URL`, `MOORCTL_LLM_API_KEY`, `MOORCTL_LLM_MODEL`). The model is chosen from the run request override, then the agent's model override, then the connection's default model, then the environment default model. Unknown connection ids and invalid model ids are rejected with 400 before any network call.
+- **Provider credentials** are resolved server-side only. API keys saved in a connection are decrypted in memory for the provider call; the environment key is read from the process environment. Neither is ever returned by the API or written to traces, audit entries or logs. The API only reports `has_api_key`, a masked hint (last four characters) and whether the active provider is usable.
+- **Unusable configurations fail closed**: Anthropic connections require an API key, and OpenAI-compatible connections pointing at `api.openai.com` require one too; keyless local OpenAI-compatible servers (Ollama, vLLM, LM Studio…) are allowed. Runs without a usable provider return 503 with an explanatory message.
 - Conversation turns and facts are scoped by agent id; facts are further keyed by agent. The memory explorer and run endpoint require `agent:/operations` or `agent:/runs`.
 
 ### Built-in tool hardening
@@ -116,10 +118,22 @@ draft ──▶ active ──▶ paused ──▶ active
 - environment proxies are ignored, redirects are capped at 3 and re-checked, and only common text content types up to 400 KiB are read;
 - HTML is reduced to text (scripts, styles, SVG and templates removed) and truncated before returning to the model.
 
+### Model provider connection security
+
+Provider connections (`agent_provider_connections`) let operators configure any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Google Gemini's OpenAI-compatible layer, vLLM, Ollama, LM Studio, …) or a native Anthropic endpoint from the console.
+
+- **Encryption at rest.** API keys are sealed with AES-256-GCM before storage (`api_key_ciphertext`); only a masked suffix is stored in clear text (`api_key_hint`, e.g. `…9876`). Key material comes from `MOORCTL_SECRET_KEY`; when unset, the server falls back to an explicitly configured `MOORCTL_JWT_SECRET`, and in ephemeral development mode to a random key persisted in `agent_meta`. Production deployments should set a dedicated `MOORCTL_SECRET_KEY`.
+- **Write-only secrets.** Create/update payloads accept `api_key`; it is never accepted back. Responses, list endpoints, audit snapshots and traces expose only `has_api_key` and `api_key_hint`. Omitting `api_key` on update keeps the stored key; `clear_api_key: true` removes it. Sending both is rejected.
+- **Permissions.** Listing connections (without secrets) is available to any console tab. Creating, editing, deleting and model discovery require `agent:/operations`. Audit actions `provider.create`, `provider.update` and `provider.delete` record metadata snapshots without keys.
+- **Input validation.** Names are 1–80 characters and unique case-insensitively; kinds are `openai-compatible` or `anthropic`; base URLs must be `http(s)` URLs without embedded credentials, query strings or fragments (max 500 characters); model ids match `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$` with at most 100 per connection; `default_model` is validated and kept inside the models list; API keys must be single-line and ≤ 500 characters.
+- **Default management.** The first connection becomes the default automatically. Setting another connection as default clears the previous flag in the same transaction. Deleting the default promotes the oldest remaining connection, so exactly one default exists while connections remain.
+- **Model discovery** (`POST /api/admin/agent/providers/discover`) performs a short-timeout server-side `GET` against the provider's models endpoint. A stored key is reused for a saved `provider_id` only when the request's `kind` and `base_url` match that connection; overriding the endpoint requires an explicit key, so a saved secret is never forwarded to a different host. Discovery requires Agent Operations and returns the discovered ids without persisting them.
+- **Trust boundary.** Base URLs are operator-chosen, so the server will connect to whatever host the operator enters (including internal hosts). Treat the Agent Operations tab as privileged configuration access. Anthropic requests use the `x-api-key` and `anthropic-version` headers; OpenAI-compatible requests use `Authorization: Bearer` only when a key is present.
+
 ## 7. Data protection and input handling
 
-- **No secrets in the database.** The schema has no columns for API keys or OAuth tokens. Operator password hashes are excluded from JSON serialization.
-- **Redaction.** Trace inputs/outputs and audit snapshots pass through a redactor that masks keys containing `password`, `secret`, `token`, `authorization`, `api_key`, `apikey`, `cookie`, `private_key` or `credential`, truncates long strings at 4,000 characters and truncates JSON payloads at 32 KiB.
+- **Secrets in the database.** The only stored third-party secret is a provider API key, which is always encrypted with AES-256-GCM as described above. Operator passwords are bcrypt-hashed and excluded from JSON serialization. No OAuth tokens, cloud credentials or message-provider secrets are stored by moorCtlr.
+- **Redaction.** Trace inputs/outputs and audit snapshots pass through a redactor that masks keys containing `password`, `secret`, `token`, `authorization`, `api_key`, `apikey`, `cookie`, `private_key` or `credential`, truncates long strings at 4,000 characters and truncates JSON payloads at 32 KiB. Provider audit snapshots are constructed explicitly and never include the key or ciphertext.
 - **Strict request decoding.** Control-plane, run and operator payloads use `DisallowUnknownFields`, `http.MaxBytesReader` limits (4 KiB–128 KiB) and explicit length validation on every string field. UUIDs in paths and filters are parsed and validated.
 - **SQL injection.** All queries use PostgreSQL placeholders. The only dynamic identifiers (`table`, `column` in key-uniqueness checks) are compile-time constants supplied by callers.
 - **CORS.** Only origins listed in `MOORCTL_ALLOWED_ORIGINS` receive CORS headers; credentials are not used (tokens are sent as `Authorization` headers).
@@ -134,6 +148,7 @@ Every control-plane mutation writes an `agent_admin_audit` row with the actor (u
 - `control.skill.create`, `control.skill.update`
 - `control.team.create`, `control.team.update`, `control.team.status`
 - `control.workflow.create`, `control.workflow.update`, `control.workflow.block.add`, `control.workflow.publish`
+- `provider.create`, `provider.update`, `provider.delete`
 - `operator.create`, `operator.update`, `operator.delete`
 
 Read-only decisions (the simulator) and agent runs are intentionally not audit rows; runs are recorded as traces. Audit writes happen after the transaction commits.
@@ -148,7 +163,7 @@ Read-only decisions (the simulator) and agent runs are intentionally not audit r
 
 ## 10. Deployment checklist
 
-- Set `MOORCTL_APP_ENV=production` and a strong `MOORCTL_JWT_SECRET`.
+- Set `MOORCTL_APP_ENV=production`, a strong `MOORCTL_JWT_SECRET` and a dedicated `MOORCTL_SECRET_KEY` (both via `openssl rand -hex 32`). Changing `MOORCTL_SECRET_KEY` later requires re-entering saved provider API keys.
 - Replace the bootstrap admin password; create individual operator accounts rather than sharing the super admin.
 - Restrict `MOORCTL_ALLOWED_ORIGINS` to your console origin.
 - Serve the API and console over HTTPS (terminate TLS at a reverse proxy). Because JWTs are sent as `Authorization` headers, keep the proxy from logging headers.
@@ -161,5 +176,6 @@ Read-only decisions (the simulator) and agent runs are intentionally not audit r
 - moorCtlr does not execute outbound actions (message send, content publish, workflow execution). Those skills and permissions exist so you can model, evaluate and simulate them; real execution requires your connector with its own approval gate.
 - The built-in runtime is single-tenant by design: one deployment, one PostgreSQL database, agents share the process's network identity. It is not a sandbox for untrusted code.
 - Traces store prompts, tool arguments, tool results and responses so operators can debug runs. Treat the database as sensitive; redaction covers common secret key names but cannot detect secrets pasted into prompt text.
+- Provider connection base URLs can point at any host reachable from the server. This is intentional (self-hosted vLLM/Ollama, internal gateways) and is why mutations and model discovery require the Agent Operations tab.
 - The login limiter is per-process and in-memory.
 - Browser tokens are kept in `localStorage`; protect the console origin against XSS with a strict CSP at your proxy and keep dependencies patched.

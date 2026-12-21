@@ -9,7 +9,9 @@ import {
   AgentTraceSpan,
   ControlPlaneOverview,
   ControlPlaneStage,
+  EnvFallbackInfo,
   MemoryFact,
+  ProviderConnection,
   OperationsStageStat,
   RunAgentResult,
 } from "@/lib/api";
@@ -61,6 +63,13 @@ export function TelemetryPanel({ overview, reload, notify }: Props) {
   const [runError, setRunError] = useState("");
   const [runResult, setRunResult] = useState<RunAgentResult | null>(null);
 
+  // Provider connections for the run console.
+  const [providers, setProviders] = useState<ProviderConnection[]>([]);
+  const [envFallback, setEnvFallback] = useState<EnvFallbackInfo | null>(null);
+  const [providersLoaded, setProvidersLoaded] = useState(false);
+  const [runConnectionID, setRunConnectionID] = useState("");
+  const [runModel, setRunModel] = useState("");
+
   // Memory explorer state.
   const [memoryAgentID, setMemoryAgentID] = useState("");
   const [memoryQuery, setMemoryQuery] = useState("");
@@ -76,6 +85,31 @@ export function TelemetryPanel({ overview, reload, notify }: Props) {
       setMemoryAgentID((activeAgents[0] || overview.agents[0]).id);
     }
   }, [activeAgents, memoryAgentID, overview.agents]);
+
+  // Load provider connections once and preselect the default connection/model.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await adminAPI.listProviders();
+        if (cancelled) return;
+        const list = r.data.providers || [];
+        setProviders(list);
+        setEnvFallback(r.data.env_fallback);
+        const preferred = list.find(p => p.is_default) || list[0];
+        if (preferred) {
+          setRunConnectionID(preferred.id);
+          setRunModel(preferred.default_model || preferred.models[0] || "");
+        }
+      } catch {
+        // Telemetry still works without provider metadata; the run console
+        // shows a notice when no provider is available.
+      } finally {
+        if (!cancelled) setProvidersLoaded(true);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   const loadTelemetry = useCallback(async () => {
     setLoading(true); setError("");
@@ -155,19 +189,49 @@ export function TelemetryPanel({ overview, reload, notify }: Props) {
 
   useEffect(() => { void loadFacts(); }, [loadFacts]);
 
+  const selectedConnection = useMemo(() => providers.find(p => p.id === runConnectionID), [providers, runConnectionID]);
+  const selectedRunAgent = runAgentID ? agentByID.get(runAgentID) : undefined;
+  const providerUsable = providers.length > 0
+    ? Boolean(selectedConnection) && (selectedConnection!.kind === "anthropic"
+      ? selectedConnection!.has_api_key
+      : selectedConnection!.has_api_key || !selectedConnection!.base_url.toLowerCase().includes("api.openai.com"))
+    : Boolean(envFallback?.configured);
+  const runModelOptions = useMemo(() => {
+    const list: string[] = [];
+    const add = (m?: string) => { const v = (m || "").trim(); if (v && !list.includes(v)) list.push(v); };
+    if (selectedConnection) {
+      add(selectedConnection.default_model);
+      selectedConnection.models.forEach(m => add(m));
+    } else if (envFallback?.model) {
+      add(envFallback.model);
+    }
+    if (selectedRunAgent?.model) add(selectedRunAgent.model);
+    return list;
+  }, [selectedConnection, envFallback, selectedRunAgent]);
+  const modelPlaceholder = selectedRunAgent?.model || selectedConnection?.default_model || selectedConnection?.models[0] || envFallback?.model || "model id";
+
+  const selectRunConnection = (id: string) => {
+    setRunConnectionID(id);
+    const conn = providers.find(p => p.id === id);
+    setRunModel(conn ? (conn.default_model || conn.models[0] || "") : "");
+  };
+
   const runAgent = async () => {
     if (!runAgentID) { setRunError("Choose an active agent to run."); return; }
+    if (!providerUsable) { setRunError("The selected model provider is not ready. Add or fix a provider connection in Model providers."); return; }
     if (!runPrompt.trim()) { setRunError("Enter a prompt for the agent."); return; }
     setRunBusy(true); setRunError(""); setRunResult(null);
     try {
       const r = await adminAPI.runAgent({
         agent_id: runAgentID,
         team_id: runTeamID || undefined,
+        connection_id: providers.length > 0 && runConnectionID ? runConnectionID : undefined,
+        model: runModel.trim() || undefined,
         prompt: runPrompt.trim(),
         session_id: runSession.trim() || undefined,
       });
       setRunResult(r.data);
-      notify(`Agent run completed in ${r.data.iterations} step${r.data.iterations === 1 ? "" : "s"} · trace ${r.data.trace_id.slice(0, 8)}…`);
+      notify(`Agent run via ${r.data.connection_name || "Environment"} · ${r.data.model} completed in ${r.data.iterations} step${r.data.iterations === 1 ? "" : "s"} · trace ${r.data.trace_id.slice(0, 8)}…`);
       setSelectedTraceID(r.data.trace_id);
       await loadTelemetry();
       void reload();
@@ -198,9 +262,10 @@ export function TelemetryPanel({ overview, reload, notify }: Props) {
         right={
           <Toolbar>
             <Badge tone="#60a5fa">{runtime.name}</Badge>
-            <Badge>{runtime.model}</Badge>
+            <Badge>{runtime.connection_name || "Environment"} · {runtime.provider === "anthropic" ? "Anthropic" : "OpenAI-compatible"}</Badge>
+            <Badge>{runtime.model || "no default model"}</Badge>
             <Badge tone={runtime.llm_configured ? "#4ade80" : "#fbbf24"}>
-              {runtime.llm_configured ? "provider configured" : "provider not configured"}
+              {runtime.llm_configured ? "default provider ready" : "default provider incomplete"}
             </Badge>
           </Toolbar>
         }
@@ -210,10 +275,19 @@ export function TelemetryPanel({ overview, reload, notify }: Props) {
             <Notice tone="info">Running agents requires the Agent Operations console permission. You can still inspect telemetry, traces and memory below.</Notice>
           </div>
         )}
-        {!runtime.llm_configured && (
+        {providersLoaded && !providerUsable && (
           <div style={{ marginBottom: 10 }}>
             <Notice tone="warning">
-              No model provider credentials detected. Set <code>MOORCTL_LLM_API_KEY</code> (plus <code>MOORCTL_LLM_BASE_URL</code> / <code>MOORCTL_LLM_MODEL</code> if needed) on the server to enable runs. Keyless local OpenAI-compatible servers work by pointing <code>MOORCTL_LLM_BASE_URL</code> at them.
+              {providers.length === 0
+                ? <>No model provider is configured. Add one in the <strong>Model providers</strong> tab (OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM, or any OpenAI-compatible endpoint), or set <code>MOORCTL_LLM_API_KEY</code> on the server.</>
+                : <>The selected provider connection is not ready: its API key is missing. Edit it in <strong>Model providers</strong> or choose another connection.</>}
+            </Notice>
+          </div>
+        )}
+        {providersLoaded && providers.length === 0 && envFallback?.configured && (
+          <div style={{ marginBottom: 10 }}>
+            <Notice tone="info">
+              Using the environment fallback provider ({envFallback.kind} · {envFallback.model || "no model"}). Add connections in <strong>Model providers</strong> to choose providers and models here.
             </Notice>
           </div>
         )}
@@ -227,6 +301,31 @@ export function TelemetryPanel({ overview, reload, notify }: Props) {
               ))}
             </Select>
           </Field>
+          <Field label="Provider" hint={providers.length === 0 ? "Environment fallback configured on the server." : "Manage connections in the Model providers tab."}>
+            {providers.length === 0 ? (
+              <Select value="" disabled>
+                <option value="">{envFallback?.configured ? `Environment · ${envFallback.kind}` : "No provider configured"}</option>
+              </Select>
+            ) : (
+              <Select value={runConnectionID} onChange={e => selectRunConnection(e.target.value)} disabled={!operator.can_mutate}>
+                {providers.map(p => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}{p.is_default ? " · default" : ""} · {p.kind === "anthropic" ? "Anthropic" : "OpenAI-compatible"}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Model" hint={selectedConnection ? "Pick a saved model or type any model id the connection supports." : "Model used for this run."}>
+            <TextInput
+              list="run-model-options" value={runModel}
+              onChange={e => setRunModel(e.target.value)}
+              placeholder={modelPlaceholder} disabled={!operator.can_mutate}
+            />
+            <datalist id="run-model-options">
+              {runModelOptions.map(m => <option key={m} value={m} />)}
+            </datalist>
+          </Field>
           <Field label="Team context" hint="Optional. Applies the team's ceiling and stricter guardrails.">
             <Select value={runTeamID} onChange={e => setRunTeamID(e.target.value)} disabled={!operator.can_mutate || activeTeams.length === 0}>
               <option value="">No team (agent permissions only)</option>
@@ -237,6 +336,18 @@ export function TelemetryPanel({ overview, reload, notify }: Props) {
             <TextInput value={runSession} maxLength={80} onChange={e => setRunSession(e.target.value)} placeholder="console" disabled={!operator.can_mutate} />
           </Field>
         </FormGrid>
+        {selectedConnection && (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 8, fontSize: 10, color: "var(--text-muted)" }}>
+            <Badge tone={selectedConnection.kind === "anthropic" ? "#c084fc" : "#94a3b8"}>
+              {selectedConnection.kind === "anthropic" ? "Anthropic Messages API" : "OpenAI-compatible"}
+            </Badge>
+            <span style={{ fontFamily: "monospace" }}>{selectedConnection.base_url}</span>
+            <span>·</span>
+            <span>{selectedConnection.has_api_key ? `API key saved (${selectedConnection.api_key_hint})` : "no API key (keyless endpoint)"}</span>
+            <span>·</span>
+            <span>{selectedConnection.models.length} saved model{selectedConnection.models.length === 1 ? "" : "s"}</span>
+          </div>
+        )}
         <div style={{ marginTop: 10 }}>
           <Field label="Prompt" required>
             <TextArea value={runPrompt} rows={3} maxLength={8000} onChange={e => setRunPrompt(e.target.value)}
@@ -245,7 +356,7 @@ export function TelemetryPanel({ overview, reload, notify }: Props) {
           </Field>
         </div>
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 10 }}>
-          <Btn variant="primary" onClick={() => void runAgent()} disabled={!operator.can_mutate || runBusy || !runAgentID}>
+          <Btn variant="primary" onClick={() => void runAgent()} disabled={!operator.can_mutate || runBusy || !runAgentID || !providerUsable}>
             <Play size={12} /> {runBusy ? "Running…" : "Run agent"}
           </Btn>
           {runAgentID && agentByID.get(runAgentID) && (
@@ -267,6 +378,7 @@ export function TelemetryPanel({ overview, reload, notify }: Props) {
             <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
               <Badge tone={statusTone("active")}>{runResult.status}</Badge>
               <Badge>{runResult.model}</Badge>
+              <Badge tone="#60a5fa">{runResult.connection_name || "Environment"} · {runResult.provider === "anthropic" ? "Anthropic" : "OpenAI-compatible"}</Badge>
               {runResult.team_name && <Badge tone="#c084fc">team · {runResult.team_name}</Badge>}
               <Badge tone={autonomyTone(runResult.autonomy)}>{autonomyLabel(runResult.autonomy)}</Badge>
               {runResult.approval_required && <Badge tone="#fbbf24">human approval required for external actions</Badge>}

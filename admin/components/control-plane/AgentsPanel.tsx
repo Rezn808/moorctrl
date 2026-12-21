@@ -210,8 +210,8 @@ export function AgentsPanel({ overview, reload, notify }: Props) {
                   <TextInput value={keyValue} maxLength={80} onChange={e => setKeyValue(e.target.value)} placeholder="auto" />
                 </Field>
               )}
-              <Field label="Model override" hint="Optional. Leave blank to use the runtime default model.">
-                <TextInput value={model} maxLength={80} onChange={e => setModel(e.target.value)} placeholder="e.g. gpt-4o-mini" />
+              <Field label="Model override" hint="Optional. Leave blank to use the selected provider connection's default model. You can also pick the provider and model per run.">
+                <TextInput value={model} maxLength={80} onChange={e => setModel(e.target.value)} placeholder="e.g. gpt-4o-mini, claude-sonnet-4-5, qwen2.5:14b" />
               </Field>
             </FormGrid>
             <div style={{ display: "grid", gap: 10, marginTop: 10 }}>

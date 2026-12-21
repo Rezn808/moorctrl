@@ -13,7 +13,7 @@ psql postgres -c "CREATE DATABASE moorctl OWNER moorctl;"
 psql postgres -c "CREATE DATABASE moorctl_test OWNER moorctl;"   # for integration tests
 
 # 2. Server
-cp .env.example server/.env          # set MOORCTL_SEED_DEMO=true and optionally MOORCTL_LLM_API_KEY
+cp .env.example server/.env          # set MOORCTL_SEED_DEMO=true and MOORCTL_SECRET_KEY (or add a provider in the console)
 cd server && go run .                # applies migrations and listens on :8080
 
 # 3. Admin console (second terminal)
@@ -38,8 +38,9 @@ CI runs all of the above with a disposable PostgreSQL service.
 
 ## Guidelines
 
-- **Never commit secrets or credentials.** Keep `.env` files untracked; only `.env.example` templates belong in the repository. This includes API keys, tokens, private keys and real user data.
-- **Keep the security invariants intact.** If you change authorization, validation, tool permissions or the runtime loop, add or update tests in `server/internal/controlplane`, `server/internal/access`, `server/internal/agent` or the integration test.
+- **Never commit secrets or credentials.** Keep `.env` files untracked; only `.env.example` templates belong in the repository. This includes API keys, tokens, private keys and real user data. Provider API keys are write-only through the API: never return them in responses, audit snapshots, traces or logs.
+- **Keep the security invariants intact.** If you change authorization, validation, tool permissions, provider connections or the runtime loop, add or update tests in `server/internal/controlplane`, `server/internal/access`, `server/internal/agent`, `server/internal/secret` or the integration tests (`server/internal/api`).
+- **Provider transports** live in `server/internal/agent/llm.go` (`openai-compatible` and `anthropic`). When adding a provider kind, extend `ValidKind`, the catalog checks, the preset list in `ProvidersPanel.tsx` and the LLM unit/integration tests.
 - **Schema changes** go in a new numbered file under `server/internal/store/migrations/` (for example `0003_my_change.sql`). Never edit a migration that has already shipped; databases track applied versions in `schema_migrations`.
 - **Catalog consistency**: built-in skills and the canonical workflow live in both `internal/controlplane/catalog.go` and `migrations/0002_seed.sql`. Update both and run `go test ./internal/store`.
 - **Strict JSON payloads**: API request structs use `DisallowUnknownFields`; add new fields to the payload structs rather than accepting arbitrary maps.

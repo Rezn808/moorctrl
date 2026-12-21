@@ -6,6 +6,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { extractErr } from "@/components/ui";
 import { Badge, Btn, Notice } from "@/components/control-plane/shared";
 import { AgentsPanel } from "@/components/control-plane/AgentsPanel";
+import { ProvidersPanel } from "@/components/control-plane/ProvidersPanel";
 import { SkillsPanel } from "@/components/control-plane/SkillsPanel";
 import { TeamsPanel } from "@/components/control-plane/TeamsPanel";
 import { WorkflowsPanel } from "@/components/control-plane/WorkflowsPanel";
@@ -13,13 +14,14 @@ import { SecurityPanel } from "@/components/control-plane/SecurityPanel";
 import { TelemetryPanel } from "@/components/TelemetryPanel";
 import { AuditPanel } from "@/components/AuditPanel";
 import {
-  Activity, Anchor, Bot, GitBranch, LogOut, RefreshCw, ScrollText, ShieldCheck, Users, Wrench,
+  Activity, Anchor, Bot, Cloud, GitBranch, LogOut, RefreshCw, ScrollText, ShieldCheck, Users, Wrench,
 } from "lucide-react";
 
-type TabKey = "overview" | "agents" | "skills" | "teams" | "workflows" | "security" | "audit";
+type TabKey = "overview" | "providers" | "agents" | "skills" | "teams" | "workflows" | "security" | "audit";
 
 const TAB_META: Array<{ key: TabKey; label: string; icon: typeof Activity }> = [
   { key: "overview", label: "Runs & telemetry", icon: Activity },
+  { key: "providers", label: "Model providers", icon: Cloud },
   { key: "agents", label: "AI agents", icon: Bot },
   { key: "skills", label: "Skills", icon: Wrench },
   { key: "teams", label: "AI teams", icon: Users },
@@ -62,7 +64,7 @@ export function Console() {
     const canReadControlPlane = allow("agent:/operations") || allow("agent:/policies");
     const list: TabKey[] = [];
     if (allow("agent:/operations") || allow("agent:/runs")) list.push("overview");
-    if (canReadControlPlane) list.push("agents", "skills", "teams", "workflows", "security");
+    if (canReadControlPlane) list.push("providers", "agents", "skills", "teams", "workflows", "security");
     if (allow("agent:/operations") || allow("agent:/audit")) list.push("audit");
     return list;
   }, [overview]);
@@ -97,6 +99,7 @@ export function Console() {
   const notify = useCallback((msg: string) => setMessage(msg), []);
 
   const counts: Partial<Record<TabKey, number>> = overview ? {
+    providers: overview.runtime.providers_count,
     agents: overview.agents.length,
     skills: overview.skills.length,
     teams: overview.teams.length,
@@ -155,7 +158,7 @@ export function Console() {
             <Badge tone="#60a5fa">AI agent control plane</Badge>
           </h1>
           <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 5, marginBottom: 0, maxWidth: 900, lineHeight: 1.55 }}>
-            Govern AI agents, skills, teams, workflows and AI permissions from one place — then run agents through the built-in runtime and inspect traces, memory and the audit trail.
+            Connect any model provider, govern AI agents, skills, teams, workflows and AI permissions from one place — then run agents through the built-in runtime and inspect traces, memory and the audit trail.
           </p>
         </div>
 
@@ -214,6 +217,7 @@ export function Console() {
             {tab === "overview" && visibleTabs.includes("overview") && (
               <TelemetryPanel overview={overview} reload={reload} notify={notify} />
             )}
+            {tab === "providers" && <ProvidersPanel overview={overview} reload={reload} notify={notify} />}
             {tab === "agents" && <AgentsPanel overview={overview} reload={reload} notify={notify} />}
             {tab === "skills" && <SkillsPanel overview={overview} reload={reload} notify={notify} />}
             {tab === "teams" && <TeamsPanel overview={overview} reload={reload} notify={notify} />}

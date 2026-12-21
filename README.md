@@ -17,6 +17,7 @@ It is a single Go binary, a PostgreSQL database and a Next.js console. No messag
 
 ## Features
 
+- **Model providers** — connect any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Google Gemini, vLLM, Ollama, LM Studio, …) or native Anthropic from the console. Presets, write-only API keys encrypted at rest, model discovery, default models, and per-run provider + model selection. Environment variables remain as a fallback.
 - **AI agents** — key, role, instructions, optional model override, autonomy level, explicit AI permissions, attached skills, guardrails (human approval, outbound channel allowlist, daily action cap) and a status lifecycle (`draft → active ⇄ paused → archived`).
 - **Skills registry** — 16 built-in, stage-scoped skills plus custom skills that reference registered runtime tools.
 - **AI teams** — ordered members with roles, stages and handoff rules; orchestration modes (sequential, parallel, router, review); a permission ceiling that can only restrict members; shared guardrails combined by taking the stricter bound.
@@ -30,19 +31,21 @@ It is a single Go binary, a PostgreSQL database and a Next.js console. No messag
 ## Architecture
 
 ```
-┌──────────────────────────┐        JSON over HTTP        ┌────────────────────────────────────────────┐
-│  admin/ (Next.js 15)     │ ───────────────────────────▶ │  server/ (Go)                              │
-│  Runs & telemetry        │ ◀─────────────────────────── │  api/          auth, routing, handlers     │
-│  AI agents · Skills      │                              │  access/       console tabs, anti-escalation│
-│  AI teams · Workflows    │                              │  controlplane/ catalog + decision engine   │
-│  Security · Audit log    │                              │  agent/        runtime + permissioned tools│
-└──────────────────────────┘                              │  store/        migrations, traces, memory  │
-                                                          └───────────┬─────────────────────┬──────────┘
-                                                                      │                     │
-                                                              ┌───────▼───────┐   ┌─────────▼─────────┐
-                                                              │ PostgreSQL    │   │ OpenAI-compatible │
-                                                              │ (one database)│   │ model provider    │
-                                                              └───────────────┘   └───────────────────┘
+┌──────────────────────────┐        JSON over HTTP        ┌──────────────────────────────────────────────┐
+│  admin/ (Next.js 15)     │ ───────────────────────────▶ │  server/ (Go)                                │
+│  Runs & telemetry        │ ◀─────────────────────────── │  api/          auth, routing, handlers       │
+│  Model providers         │                              │  access/       console tabs, anti-escalation │
+│  AI agents · Skills      │                              │  controlplane/ catalog + decision engine     │
+│  AI teams · Workflows    │                              │  agent/        runtime, provider transports  │
+│  Security · Audit log    │                              │  secret/       AES-256-GCM key encryption    │
+└──────────────────────────┘                              │  store/        migrations, traces, memory    │
+                                                          └───────────┬───────────────────────┬──────────┘
+                                                                      │                       │
+                                                              ┌───────▼───────┐   ┌───────────▼────────────┐
+                                                              │ PostgreSQL    │   │ Any model provider     │
+                                                              │ (one database)│   │ OpenAI-compatible or   │
+                                                              │               │   │ Anthropic (per run)    │
+                                                              └───────────────┘   └────────────────────────┘
 ```
 
 More detail: [docs/architecture.md](docs/architecture.md).
@@ -56,8 +59,9 @@ git clone <your-fork-url> moorCtlr && cd moorCtlr
 cp .env.example .env
 # Edit .env:
 #   - change MOORCTL_ADMIN_PASSWORD and MOORCTL_ADMIN_EMAIL
-#   - set MOORCTL_JWT_SECRET (openssl rand -hex 32)
-#   - optionally set MOORCTL_LLM_API_KEY / MOORCTL_LLM_MODEL to enable runs
+#   - set MOORCTL_JWT_SECRET and MOORCTL_SECRET_KEY (each: openssl rand -hex 32)
+#   - optionally set MOORCTL_LLM_API_KEY / MOORCTL_LLM_MODEL as an environment fallback;
+#     you can also add any provider in the console under "Model providers"
 docker compose up --build
 ```
 
@@ -81,28 +85,31 @@ psql postgres -c "CREATE DATABASE moorctl_test OWNER moorctl;"   # optional: int
 
 # 2. Run the API server (applies migrations automatically)
 cp .env.example server/.env
-# edit server/.env: set MOORCTL_SEED_DEMO=true and optionally MOORCTL_LLM_API_KEY
+# edit server/.env: set MOORCTL_SEED_DEMO=true and MOORCTL_SECRET_KEY (optional in dev)
 cd server && go run .            # http://localhost:8080
 
 # 3. In a second terminal, run the console
 cd admin && npm install && npm run dev   # http://localhost:3000
 ```
 
-To run a model without an API key, point `MOORCTL_LLM_BASE_URL` at a local OpenAI-compatible server (for example Ollama at `http://localhost:11434/v1` or vLLM at `http://localhost:8000/v1`).
+Models are configured in the console under **Model providers** — pick a preset (OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM, …), add the base URL and API key (optional for keyless local servers), fetch models and save. You can also use the `MOORCTL_LLM_*` environment variables as a fallback when no connection exists.
 
 ## A 60-second tour
 
 1. **Sign in.** The console opens on **Runs & telemetry**.
-2. **Run an agent.** With the demo workspace seeded, select **Analyst** and try:
+2. **Connect a model provider.** Open **Model providers → New connection**, choose a preset (for example vLLM, Ollama, OpenAI, Anthropic or OpenRouter), adjust the base URL, enter an API key (not needed for keyless local servers), click **Fetch models** or add model ids manually, pick a default model and save. The first connection becomes the default; API keys are encrypted at rest and never shown again.
+3. **Run an agent.** Back on **Runs & telemetry**, pick an agent (for example **Analyst**), a provider connection and a model (choose a saved model or type any model id), then try:
    - `Remember that my preferred currency is EUR.` — the model calls `store_memory`, a trace is recorded and the fact appears under **Memory facts**.
    - `What is my preferred currency?` in the same session — the model calls `recall_memory` and answers `EUR`.
    The trace health, 11-stage workflow view, topology, model usage, tool reliability and recent turns all update from recorded telemetry.
-3. **Create an agent.** Open **AI agents → New agent**, attach a skill (required permissions are added for you), optionally add it to a workflow as a new block, and create it as a draft. Activate it to run it.
-4. **Compose a team.** Open **AI teams**, pick a permission ceiling and members. Only members with a satisfied skill inside the ceiling can be activated.
-5. **Edit a workflow.** Open **Workflows & blocks**, reorder or add blocks, save a new version, and publish. Blocking issues explain exactly what prevents publishing.
-6. **Simulate a decision.** Open **Security & AI permissions**, pick an agent or team plus a skill/permission/stage/channel, and evaluate. Every check is listed.
-7. **Delegate safely.** As a super admin, create an operator under **Operators** with only the tabs they need, then sign in as them to see read-only behavior and bounded AI permission grants.
-8. **Review the trail.** Every mutation shows up under **Audit log** with before/after snapshots.
+4. **Create an agent.** Open **AI agents → New agent**, attach a skill (required permissions are added for you), optionally add it to a workflow as a new block, and create it as a draft. Activate it to run it.
+5. **Compose a team.** Open **AI teams**, pick a permission ceiling and members. Only members with a satisfied skill inside the ceiling can be activated.
+6. **Edit a workflow.** Open **Workflows & blocks**, reorder or add blocks, save a new version, and publish. Blocking issues explain exactly what prevents publishing.
+7. **Simulate a decision.** Open **Security & AI permissions**, pick an agent or team plus a skill/permission/stage/channel, and evaluate. Every check is listed.
+8. **Delegate safely.** As a super admin, create an operator under **Operators** with only the tabs they need, then sign in as them to see read-only behavior and bounded AI permission grants.
+9. **Review the trail.** Every mutation — including provider connection changes, without keys — shows up under **Audit log** with before/after snapshots.
+
+![moorCtlr model providers tab](docs/screenshots/providers.png)
 
 ![moorCtlr security & AI permissions tab](docs/screenshots/security.png)
 
@@ -124,7 +131,17 @@ Core rules (full list in [docs/security-model.md](docs/security-model.md)):
 - **Fail closed.** Draft, paused and archived agents or teams never pass authorization, and runtime runs require an active agent with at least one effective skill.
 - **Anti-escalation.** A delegated operator cannot grant an AI permission that requires console tabs they do not hold. `execute_auto`, waiving `require_human_approval` and operator management are super-admin only. `content.publish` always requires human approval.
 - **Runtime is re-authorized.** Every run reloads the control plane and re-evaluates authorization. The model only receives tool definitions the agent's effective permissions allow; refused tool calls are recorded as failed spans.
-- **No stored secrets.** Model credentials live in environment variables only. The database never stores API keys or tokens, and trace/audit payloads redact sensitive key names.
+- **Provider credentials are write-only and encrypted.** API keys added in Model providers are sealed with AES-256-GCM (keyed by `MOORCTL_SECRET_KEY`), never returned by the API, and never written to audit entries or traces. Only a masked suffix such as `…9876` is shown. Trace and audit payloads also redact sensitive key names.
+
+### Model providers
+
+moorCtlr can run agents against **any OpenAI-compatible endpoint** (OpenAI, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Google Gemini's OpenAI-compatible API, vLLM, Ollama, LM Studio, llama.cpp, LiteLLM, …) or a **native Anthropic** endpoint.
+
+- Configure connections in **Model providers**: pick a preset, adjust the base URL, add an API key (optional for keyless local servers), click **Fetch models** or add model ids manually, choose a default model and optionally mark the connection as default.
+- **Choose per run.** The run console has a provider selector and a model input — pick a saved model from the connection or type any model id the provider supports. Resolution order: run request override → agent model override → connection default model → environment default model.
+- **Environment fallback.** `MOORCTL_LLM_BASE_URL`, `MOORCTL_LLM_API_KEY` and `MOORCTL_LLM_MODEL` still work and are used only when no connection is stored. Keyless local servers work out of the box.
+- **Discover models.** Fetching models calls the provider's models endpoint with the form values or the saved key; gateways without a model list endpoint can still be used by typing model ids manually.
+- **Secrets stay server-side.** See [SECURITY.md](SECURITY.md) and [docs/security-model.md](docs/security-model.md) for encryption, validation and permissions.
 
 ### Built-in runtime tools
 
@@ -150,13 +167,14 @@ All server settings use the `MOORCTL_` prefix. See [.env.example](.env.example) 
 | `MOORCTL_APP_ENV` | `development` | Set to `production` to require a stable `MOORCTL_JWT_SECRET`. |
 | `MOORCTL_DATABASE_URL` | local `moorctl` database | PostgreSQL connection string. |
 | `MOORCTL_JWT_SECRET` | ephemeral in development | HS256 signing secret (≥ 16 chars). Required in production. |
+| `MOORCTL_SECRET_KEY` | fallback to JWT secret / generated key | Encrypts provider API keys saved from the console (AES-256-GCM, ≥ 16 chars). Set a dedicated value in production. |
 | `MOORCTL_TOKEN_TTL_HOURS` | `12` | Access token lifetime. |
 | `MOORCTL_ADMIN_EMAIL` / `MOORCTL_ADMIN_PASSWORD` | — | First-boot super admin, used only when no operators exist. Password minimum 8 characters. |
 | `MOORCTL_ALLOWED_ORIGINS` | `http://localhost:3000` | Comma-separated CORS allowlist (or `*`). |
 | `MOORCTL_SEED_DEMO` | `false` | Seed the starter workspace once if no agents exist. |
-| `MOORCTL_LLM_BASE_URL` | `https://api.openai.com/v1` | Any OpenAI-compatible base URL. |
-| `MOORCTL_LLM_API_KEY` | empty | Provider key. Required for `api.openai.com`; optional for keyless local servers. |
-| `MOORCTL_LLM_MODEL` | `gpt-4o-mini` | Default model when an agent has no override. |
+| `MOORCTL_LLM_BASE_URL` | `https://api.openai.com/v1` | Environment fallback provider base URL (used only when no provider connection exists). |
+| `MOORCTL_LLM_API_KEY` | empty | Environment fallback API key. Required for `api.openai.com`; optional for keyless local servers. |
+| `MOORCTL_LLM_MODEL` | `gpt-4o-mini` | Environment fallback default model. |
 | `MOORCTL_LLM_TIMEOUT_SECONDS` | `60` | Provider request timeout. |
 | `MOORCTL_MAX_AGENT_ITERATIONS` | `6` | Reasoning/tool-call loop bound (1–20). |
 
@@ -174,7 +192,8 @@ The console is a pure client of the JSON API under `/api`. Highlights:
 - `GET /api/admin/agent/control-plane` — full read model (catalog, agents, skills, teams, workflows, operator authority, security totals)
 - `POST|PATCH /api/admin/agent/control-plane/agents…`, `…/skills…`, `…/teams…`, `…/workflows…`
 - `POST /api/admin/agent/control-plane/authorize` — permission simulator
-- `POST /api/admin/agent/run` — execute an agent through the runtime
+- `GET|POST /api/admin/agent/providers`, `PATCH|DELETE …/providers/{id}`, `POST …/providers/discover` — model provider connections (API keys are write-only)
+- `POST /api/admin/agent/run` — execute an agent through the runtime with a selected provider connection and model
 - `GET /api/admin/agent/operations`, `/traces`, `/traces/{id}`, `/memories`, `/audit`
 - `GET|POST|PATCH|DELETE /api/admin/operators…` — super-admin operator management
 
@@ -190,16 +209,17 @@ moorCtlr/
 │   │   ├── access/             console tabs + effective operator access
 │   │   ├── agent/              OpenAI-compatible runtime, prompt, cost, loop
 │   │   │   └── tools/          permissioned tool registry + built-in tools
-│   │   ├── api/                HTTP handlers, middleware, integration test
+│   │   ├── api/                HTTP handlers, middleware, integration tests
 │   │   ├── auth/               bcrypt + JWT
 │   │   ├── config/             environment configuration
 │   │   ├── controlplane/       pure catalog + evaluation engine
+│   │   ├── secret/             AES-256-GCM encryption for provider API keys
 │   │   └── store/              PostgreSQL persistence + embedded migrations
 │   ├── Dockerfile
 │   └── go.mod
 ├── admin/                      Next.js 15 console (App Router, React 19, TS)
 │   ├── app/                    layout, page, theme, icon
-│   ├── components/             Console, TelemetryPanel, AuditPanel, control-plane panels
+│   ├── components/             Console, TelemetryPanel, AuditPanel, control-plane panels (incl. ProvidersPanel)
 │   ├── contexts/AuthContext.tsx
 │   ├── lib/api.ts              typed API client
 │   └── Dockerfile

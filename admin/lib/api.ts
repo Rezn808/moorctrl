@@ -138,6 +138,59 @@ export interface RuntimeIdentity {
   runtime_capabilities: string[];
   memory_scopes: string[];
   llm_configured: boolean;
+  connection_id?: string;
+  connection_name?: string;
+  providers_count: number;
+  from_environment: boolean;
+}
+
+// Model provider connections configured from the console. API keys are
+// write-only: responses only expose has_api_key and a masked hint.
+export type ProviderKind = "openai-compatible" | "anthropic";
+
+export interface ProviderConnection {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  base_url: string;
+  has_api_key: boolean;
+  api_key_hint: string;
+  models: string[];
+  default_model: string;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProviderConnectionInput {
+  name?: string;
+  kind?: string;
+  base_url?: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  models?: string[];
+  default_model?: string;
+  is_default?: boolean;
+}
+
+export interface EnvFallbackInfo {
+  configured: boolean;
+  kind: string;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+}
+
+export interface ProvidersResponse {
+  providers: ProviderConnection[];
+  env_fallback: EnvFallbackInfo;
+}
+
+export interface DiscoverModelsInput {
+  provider_id?: string;
+  kind?: string;
+  base_url?: string;
+  api_key?: string;
 }
 
 export interface ControlPlaneSkill {
@@ -458,6 +511,8 @@ export interface ControlPlaneAuthorizationInput {
 export interface RunAgentInput {
   agent_id: string;
   team_id?: string;
+  connection_id?: string;
+  model?: string;
   prompt: string;
   session_id?: string;
   max_iterations?: number;
@@ -479,6 +534,8 @@ export interface RunAgentResult {
   agent_name: string;
   team_id?: string;
   team_name?: string;
+  connection_id?: string;
+  connection_name?: string;
   session_id: string;
   response: string;
   model: string;
@@ -644,6 +701,17 @@ export const adminAPI = {
     api.post<{ workflow: ControlPlaneWorkflowView; unchanged?: boolean }>(`/admin/agent/control-plane/workflows/${id}/publish`),
   authorizeControlPlane: (data: ControlPlaneAuthorizationInput) =>
     api.post<ControlPlaneAuthorizationDecision>("/admin/agent/control-plane/authorize", data),
+
+  // Model providers
+  listProviders: () => api.get<ProvidersResponse>("/admin/agent/providers"),
+  createProvider: (data: ProviderConnectionInput) =>
+    api.post<{ provider: ProviderConnection }>("/admin/agent/providers", data),
+  updateProvider: (id: string, data: ProviderConnectionInput) =>
+    api.patch<{ provider: ProviderConnection }>(`/admin/agent/providers/${id}`, data),
+  deleteProvider: (id: string) =>
+    api.delete<{ ok: boolean }>(`/admin/agent/providers/${id}`),
+  discoverProviderModels: (data: DiscoverModelsInput) =>
+    api.post<{ models: string[] }>("/admin/agent/providers/discover", data),
 
   // Runtime & telemetry
   runAgent: (data: RunAgentInput) =>

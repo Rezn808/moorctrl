@@ -25,6 +25,12 @@ type Config struct {
 	JWTSecretGenerated bool
 	TokenTTL           time.Duration
 
+	// SecretKey encrypts provider API keys stored through the console
+	// (MOORCTL_SECRET_KEY). When empty the server falls back to the JWT secret
+	// or, in ephemeral development mode, to a generated key persisted in
+	// agent_meta. Production deployments should set a dedicated value.
+	SecretKey string
+
 	// AdminEmail and AdminPassword are only used to bootstrap the first
 	// super-admin account when the admin_users table is empty.
 	AdminEmail    string
@@ -48,6 +54,7 @@ func Load() (*Config, error) {
 		AppEnv:             strings.ToLower(env("MOORCTL_APP_ENV", "development")),
 		DatabaseURL:        env("MOORCTL_DATABASE_URL", "postgres://moorctl:moorctl@localhost:5432/moorctl?sslmode=disable"),
 		JWTSecret:          strings.TrimSpace(os.Getenv("MOORCTL_JWT_SECRET")),
+		SecretKey:          strings.TrimSpace(os.Getenv("MOORCTL_SECRET_KEY")),
 		TokenTTL:           time.Duration(envInt("MOORCTL_TOKEN_TTL_HOURS", 12)) * time.Hour,
 		AdminEmail:         strings.TrimSpace(os.Getenv("MOORCTL_ADMIN_EMAIL")),
 		AdminPassword:      os.Getenv("MOORCTL_ADMIN_PASSWORD"),
@@ -81,6 +88,9 @@ func Load() (*Config, error) {
 	}
 	if len(cfg.JWTSecret) < 16 && cfg.AppEnv == "production" {
 		return nil, fmt.Errorf("MOORCTL_JWT_SECRET must be at least 16 characters")
+	}
+	if cfg.SecretKey != "" && len(cfg.SecretKey) < 16 {
+		return nil, fmt.Errorf("MOORCTL_SECRET_KEY must be at least 16 characters")
 	}
 	return cfg, nil
 }

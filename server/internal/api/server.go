@@ -19,6 +19,7 @@ import (
 	"github.com/moorctl/moorctl/internal/agent"
 	"github.com/moorctl/moorctl/internal/auth"
 	"github.com/moorctl/moorctl/internal/config"
+	"github.com/moorctl/moorctl/internal/secret"
 	"github.com/moorctl/moorctl/internal/store"
 )
 
@@ -32,14 +33,15 @@ type Server struct {
 	tokens       *auth.TokenService
 	rec          *store.Recorder
 	runner       *agent.Runner
+	secrets      *secret.Box
 	started      time.Time
 	loginLimiter *loginLimiter
 }
 
 // New builds the API server.
-func New(cfg *config.Config, st *store.Store, tokens *auth.TokenService, runner *agent.Runner) *Server {
+func New(cfg *config.Config, st *store.Store, tokens *auth.TokenService, runner *agent.Runner, secrets *secret.Box) *Server {
 	return &Server{
-		cfg: cfg, st: st, tokens: tokens, rec: store.NewRecorder(st.DB), runner: runner,
+		cfg: cfg, st: st, tokens: tokens, rec: store.NewRecorder(st.DB), runner: runner, secrets: secrets,
 		started: time.Now(), loginLimiter: newLoginLimiter(10, 5*time.Minute),
 	}
 }
@@ -88,6 +90,16 @@ func (s *Server) Router() http.Handler {
 	api.HandleFunc("/admin/agent/control-plane/workflows/{id}", s.requireMutate(s.handleCPUpdateWorkflow)).Methods(http.MethodPatch)
 	api.HandleFunc("/admin/agent/control-plane/workflows/{id}/blocks", s.requireMutate(s.handleCPAddWorkflowBlock)).Methods(http.MethodPost)
 	api.HandleFunc("/admin/agent/control-plane/workflows/{id}/publish", s.requireMutate(s.handleCPPublishWorkflow)).Methods(http.MethodPost)
+
+	// Model provider connections: any console tab may list them (API keys are
+	// never returned); mutations and model discovery require Agent Operations.
+	api.HandleFunc("/admin/agent/providers",
+		s.requireTabs(s.handleListProviders, access.TabOperations, access.TabPolicies, access.TabRuns, access.TabAudit)).
+		Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/providers", s.requireMutate(s.handleCreateProvider)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/providers/discover", s.requireMutate(s.handleDiscoverProviderModels)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/providers/{id}", s.requireMutate(s.handleUpdateProvider)).Methods(http.MethodPatch)
+	api.HandleFunc("/admin/agent/providers/{id}", s.requireMutate(s.handleDeleteProvider)).Methods(http.MethodDelete)
 
 	// Runtime and telemetry.
 	api.HandleFunc("/admin/agent/run", s.requireMutate(s.handleRunAgent)).Methods(http.MethodPost)
