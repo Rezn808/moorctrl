@@ -28,9 +28,9 @@ function jobDuration(job: Job): string {
 
 function MiniStat({ label, value, tone }: { label: string; value: number; tone?: string }) {
   return (
-    <div style={{ minWidth: 78 }}>
-      <div className="kv-label" style={{ marginBottom: 3 }}>{label}</div>
-      <div style={{ fontSize: 19, fontWeight: 700, color: tone, fontVariantNumeric: "tabular-nums" }}>{value}</div>
+    <div style={{ minWidth: 82, border: "1px solid var(--border)", background: "var(--tint-neutral-strong)", padding: "5px 7px" }}>
+      <div className="kv-label" style={{ fontSize: 8.5, letterSpacing: "0.1em", marginBottom: 1 }}>{label}</div>
+      <div style={{ fontSize: 17, fontWeight: 700, color: tone, fontVariantNumeric: "tabular-nums", lineHeight: 1.25 }}>{value}</div>
     </div>
   );
 }
@@ -151,11 +151,11 @@ export function JobsPage() {
         </div>
       )}
 
-      <section style={{ border: "1px solid var(--border)", borderRadius: 10, background: "var(--bg-secondary)", padding: 14, marginBottom: 14 }}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 18 }}>
+      <section className="hairline-panel">
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 8 }}>
           <div>
-            <div className="section-title" style={{ marginBottom: 9 }}>Jobs</div>
-            <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
+            <div className="panel-title" style={{ marginBottom: 5 }}>Jobs</div>
+            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
               <MiniStat label="Queued" value={jobCounts?.queued ?? 0} tone={(jobCounts?.queued || 0) > 0 ? "#fbbf24" : undefined} />
               <MiniStat label="Running" value={jobCounts?.running ?? 0} tone={(jobCounts?.running || 0) > 0 ? "#60a5fa" : undefined} />
               <MiniStat label="Succeeded" value={jobCounts?.succeeded ?? 0} tone="#4ade80" />
@@ -164,8 +164,8 @@ export function JobsPage() {
             </div>
           </div>
           <div>
-            <div className="section-title" style={{ marginBottom: 9 }}>Events</div>
-            <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
+            <div className="panel-title" style={{ marginBottom: 5 }}>Events</div>
+            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
               <MiniStat label="Pending" value={eventCounts?.pending ?? 0} tone={(eventCounts?.pending || 0) > 0 ? "#fbbf24" : undefined} />
               <MiniStat label="Processing" value={eventCounts?.processing ?? 0} tone={(eventCounts?.processing || 0) > 0 ? "#60a5fa" : undefined} />
               <MiniStat label="Processed" value={eventCounts?.processed ?? 0} tone="#4ade80" />
@@ -174,7 +174,7 @@ export function JobsPage() {
             </div>
           </div>
         </div>
-        <div style={{ fontSize: 10.5, color: "var(--text-muted)", marginTop: 11, lineHeight: 1.5 }}>
+        <div style={{ fontSize: 10.5, color: "var(--text-muted)", marginTop: 8, lineHeight: 1.45 }}>
           Worker runs in-process and polls every few seconds. Failed jobs retry with backoff before becoming dead; retrying a dead job resets it. Provider probes mark connections healthy or unhealthy in Model Providers. {providers.length > 0 ? `${pendingProviders} of ${providers.length} connection${providers.length === 1 ? "" : "s"} not currently healthy.` : ""}
         </div>
       </section>
@@ -206,7 +206,7 @@ export function JobsPage() {
               <tbody>{jobs.map(job => (
                 <tr key={job.id} style={{ borderTop: "1px solid var(--border)", verticalAlign: "top" }}>
                   <td style={{ ...td, whiteSpace: "nowrap", color: "var(--text-muted)" }}>{fmtDate(job.created_at)}</td>
-                  <td style={{ ...td, fontFamily: "monospace", fontSize: 10 }}>{job.kind}</td>
+                  <td style={{ ...td, fontFamily: "var(--font-mono)", fontSize: 10 }}>{job.kind}</td>
                   <td style={td}><Badge tone={stateTone(job.status)}>{job.status}</Badge></td>
                   <td style={td}>{job.attempts} / {job.max_attempts}</td>
                   <td style={td}>{jobDuration(job)}</td>
@@ -260,7 +260,7 @@ export function JobsPage() {
               <tbody>{events.map(ev => (
                 <tr key={ev.id} style={{ borderTop: "1px solid var(--border)", verticalAlign: "top" }}>
                   <td style={{ ...td, whiteSpace: "nowrap", color: "var(--text-muted)" }}>{fmtDate(ev.created_at)}</td>
-                  <td style={{ ...td, fontFamily: "monospace", fontSize: 10, color: "var(--accent)" }}>{ev.topic}</td>
+                  <td style={{ ...td, fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--accent)" }}>{ev.topic}</td>
                   <td style={td}><Badge tone={stateTone(ev.status)}>{ev.status}</Badge></td>
                   <td style={td}>{ev.attempts} / {ev.max_attempts}</td>
                   <td style={{ ...td, whiteSpace: "nowrap", color: "var(--text-muted)" }}>{ev.processed_at ? fmtDate(ev.processed_at) : "—"}</td>
@@ -288,5 +288,5 @@ export function JobsPage() {
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "7px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

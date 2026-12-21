@@ -144,7 +144,7 @@ export function OperatorsPanel({ overview }: Props) {
       {loading && operators.length === 0 && <InlineNote>Loading operators…</InlineNote>}
 
       {formOpen && (
-        <div style={{ border: "1px solid var(--accent)", borderRadius: 10, padding: 12, marginBottom: 12, background: "var(--bg-primary)" }}>
+        <div style={{ border: "1px solid var(--border)", borderLeft: "2px solid var(--accent)", borderRadius: 0, padding: "8px 10px", marginBottom: 8, background: "var(--tint-neutral)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
             <strong style={{ fontSize: 13 }}>{editing ? `Edit operator · ${editing.email}` : "New operator"}</strong>
             <Btn variant="ghost" onClick={closeForm}><X size={13} /> Close</Btn>
@@ -185,13 +185,13 @@ export function OperatorsPanel({ overview }: Props) {
                 {tabs.map(tab => (
                   <CheckChip key={tab.key} checked={permissions.includes(tab.key)} onChange={() => togglePermission(tab.key)} title={tab.description}>
                     <span style={{ fontWeight: 600 }}>{tab.label}</span>
-                    <span style={{ fontFamily: "monospace", fontSize: 9, color: "var(--text-muted)" }}>{tab.key}</span>
+                    <span style={{ fontFamily: "var(--font-mono)", fontSize: 9, color: "var(--text-muted)" }}>{tab.key}</span>
                   </CheckChip>
                 ))}
               </div>
             )}
           </div>
-          <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
             <Btn variant="primary" onClick={() => void submit()} disabled={busy === "submit"}>
               {busy === "submit" ? "Saving…" : editing ? "Save operator" : "Create operator"}
             </Btn>
@@ -247,5 +247,5 @@ export function OperatorsPanel({ overview }: Props) {
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "8px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

@@ -94,7 +94,7 @@ export function AnalyticsPage() {
             </p>
           </Panel>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: 8 }}>
             <Panel title="Model usage" subtitle="Recorded provider calls with parsed usage metadata">
               {summary.models.length === 0 ? <Empty>No model calls recorded in this window.</Empty> : (
                 <div style={{ overflowX: "auto" }}>
@@ -128,7 +128,7 @@ export function AnalyticsPage() {
                     </tr></thead>
                     <tbody>{summary.tools.map(t => (
                       <tr key={t.tool_name} style={{ borderTop: "1px solid var(--border)" }}>
-                        <td style={td}><strong style={{ fontFamily: "monospace", fontSize: 11 }}>{t.tool_name}</strong></td>
+                        <td style={td}><strong style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>{t.tool_name}</strong></td>
                         <td style={td}>{t.calls}</td>
                         <td style={td}>{t.failed}</td>
                         <td style={td}>{t.calls ? `${((t.failed / t.calls) * 100).toFixed(1)}%` : "—"}</td>
@@ -141,7 +141,7 @@ export function AnalyticsPage() {
             </Panel>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 8 }}>
             <Panel title="Trace kinds" subtitle="Root operation categories recorded in this window">
               {summary.kinds.length === 0 ? <Empty>No traces in this window.</Empty> : (
                 <div style={{ overflowX: "auto" }}>
@@ -183,12 +183,12 @@ export function AnalyticsPage() {
             {summary.stages.length === 0 ? <Empty>No stage telemetry recorded in this window.</Empty> : (
               <>
                 <Topology stages={summary.stages} workflowStages={stages} />
-                <div style={{ display: "flex", gap: 14, flexWrap: "wrap", justifyContent: "center", marginTop: 10, fontSize: 10, color: "var(--text-muted)" }}>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center", marginTop: 10, fontSize: 10, color: "var(--text-muted)" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ ...legendDot, borderColor: "var(--accent)" }} /> recorded stage, no failures</span>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ ...legendDot, borderColor: "#f87171" }} /> at least one failed span</span>
                   <span>Dashed line = layout connector, not a recorded call path</span>
                 </div>
-                <div style={{ overflowX: "auto", marginTop: 12 }}>
+                <div style={{ overflowX: "auto", marginTop: 8 }}>
                   <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
                     <thead><tr style={{ textAlign: "left", color: "var(--text-muted)" }}>
                       <th style={th}>Recorded span stage</th><th style={th}>Workflow stage</th><th style={th}>Spans</th><th style={th}>Failed</th><th style={th}>Avg duration</th>
@@ -250,6 +250,6 @@ function Topology({ stages, workflowStages }: { stages: OperationsStageStat[]; w
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "6px 8px", verticalAlign: "top" };
-const legendDot: React.CSSProperties = { width: 9, height: 9, borderRadius: "50%", border: "1.5px solid", display: "inline-block" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };
+const legendDot: React.CSSProperties = { width: 9, height: 9, borderRadius: 0, border: "1.5px solid", display: "inline-block" };

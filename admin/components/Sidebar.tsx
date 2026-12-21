@@ -107,43 +107,43 @@ export function Sidebar() {
 
   return (
     <aside className="console-sidebar">
-      <div style={{ padding: "16px 14px 13px", borderBottom: "1px solid var(--border)" }}>
-        <Link href="/" style={{ display: "flex", alignItems: "center", gap: 9, textDecoration: "none", color: "inherit" }}>
+      <div style={{ padding: "8px 12px 10px", borderBottom: "1px solid var(--border)", background: "var(--tint-neutral)", marginBottom: 4 }}>
+        <Link href="/" style={{ display: "flex", alignItems: "center", gap: 8, textDecoration: "none", color: "inherit" }}>
           <span style={{
-            width: 32, height: 32, borderRadius: 9, display: "inline-flex", alignItems: "center", justifyContent: "center",
+            width: 26, height: 26, borderRadius: 0, display: "inline-flex", alignItems: "center", justifyContent: "center",
             background: "rgba(138,180,248,0.14)", color: "var(--accent)", border: "1px solid var(--border)", flexShrink: 0,
           }}>
-            <Anchor size={17} />
+            <Anchor size={14} />
           </span>
           <span>
-            <span style={{ display: "block", fontSize: 16, fontWeight: 800, letterSpacing: -0.2, lineHeight: 1.15 }}>
+            <span style={{ display: "block", fontFamily: "var(--font-mono)", fontSize: 12, fontWeight: 700, letterSpacing: "0.14em", textTransform: "uppercase", lineHeight: 1.2 }}>
               moor<span style={{ color: "var(--accent)" }}>Ctlr</span>
             </span>
-            <span style={{ display: "block", fontSize: 8.5, fontWeight: 700, letterSpacing: 1.4, textTransform: "uppercase", color: "var(--text-muted)", marginTop: 2 }}>
+            <span style={{ display: "block", fontFamily: "var(--font-mono)", fontSize: 8.5, letterSpacing: "0.14em", textTransform: "uppercase", color: "var(--text-muted)", marginTop: 2 }}>
               Agent Console
             </span>
           </span>
         </Link>
-        <div style={{ marginTop: 12 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: overview.operator.is_super_admin ? "#fca5a5" : overview.operator.can_mutate ? "#93c5fd" : "#fcd34d" }}>
+        <div style={{ marginTop: 8 }}>
+          <div style={{ fontSize: 10.5, fontWeight: 600, color: overview.operator.is_super_admin ? "#fca5a5" : overview.operator.can_mutate ? "#93c5fd" : "#fcd34d" }}>
             {roleLabel}
           </div>
-          <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={user?.email || ""}>
+          <div style={{ fontSize: 9.5, color: "var(--text-muted)", marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={user?.email || ""}>
             {user?.email}
           </div>
         </div>
       </div>
 
-      <nav style={{ flex: 1, padding: "4px 0 12px" }}>
+      <nav style={{ flex: 1, padding: "0 4px 8px", overflowY: "auto" }}>
         {groups.map(group => (
-          <div key={group.label}>
+          <div key={group.label} style={{ marginBottom: 6 }}>
             <div className="nav-group-label">{group.label}</div>
             {group.items.map(item => {
               const Icon = item.icon;
               const active = isActive(item);
               return (
                 <Link key={item.href} href={item.href} className={`nav-item${active ? " active" : ""}`}>
-                  <Icon size={15} />
+                  <Icon size={14} />
                   <span>{item.label}</span>
                 </Link>
               );
@@ -152,9 +152,17 @@ export function Sidebar() {
         ))}
       </nav>
 
-      <div style={{ borderTop: "1px solid var(--border)", padding: "8px 10px 12px" }}>
-        <button type="button" className="nav-item" onClick={logout} style={{ width: "100%", background: "none", border: "none", cursor: "pointer", color: "var(--danger)" }}>
-          <LogOut size={15} /> Sign out
+      <div style={{ borderTop: "1px solid var(--border)", padding: "4px 4px 0" }}>
+        <button
+          type="button"
+          className="nav-item"
+          onClick={logout}
+          style={{
+            width: "100%", background: "none", borderTop: "none", borderRight: "none", borderBottom: "none",
+            cursor: "pointer", color: "var(--danger)",
+          }}
+        >
+          <LogOut size={14} /> Sign out
         </button>
       </div>
     </aside>

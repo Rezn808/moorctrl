@@ -34,11 +34,11 @@ export function ToolsPage() {
         badge={<Badge tone="#60a5fa">{runtime.tools.length} tools · {overview.agents.length} agents</Badge>}
       />
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 12, marginBottom: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 8, marginBottom: 10 }}>
         {agentsByTool.map(({ tool, agents }) => (
-          <section key={tool.name} style={{ border: "1px solid var(--border)", borderRadius: 10, background: "var(--bg-secondary)", padding: 13 }}>
+          <section key={tool.name} className="hairline-section">
             <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 6 }}>
-              <strong style={{ fontSize: 13, fontFamily: "monospace" }}>{tool.name}</strong>
+              <strong style={{ fontSize: 13, fontFamily: "var(--font-mono)" }}>{tool.name}</strong>
               {tool.required_permissions.length === 0
                 ? <Badge tone="#4ade80">no permission needed</Badge>
                 : tool.required_permissions.map(p => {
@@ -46,8 +46,8 @@ export function ToolsPage() {
                   return <Badge key={p} tone={perm ? riskTone(perm.risk) : "#60a5fa"}>{perm ? `${perm.label} · ${p}` : p}</Badge>;
                 })}
             </div>
-            <p style={{ fontSize: 11.5, color: "var(--text-secondary)", lineHeight: 1.55, margin: "0 0 10px" }}>{tool.description}</p>
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+            <p style={{ fontSize: 11.5, color: "var(--text-secondary)", lineHeight: 1.5, margin: "0 0 6px" }}>{tool.description}</p>
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 6 }}>
               <div className="kv-label" style={{ marginBottom: 5 }}>Offered to {agents.length} agent{agents.length === 1 ? "" : "s"}</div>
               {agents.length === 0 ? <span style={{ fontSize: 11, color: "var(--text-muted)" }}>No agents currently hold the required permissions.</span> : (
                 <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
@@ -75,7 +75,7 @@ export function ToolsPage() {
               <tr key={row.perm.key} style={{ borderTop: "1px solid var(--border)", verticalAlign: "top" }}>
                 <td style={td}>
                   <strong>{row.perm.label}</strong>
-                  <div style={{ fontFamily: "monospace", fontSize: 10, color: "var(--text-muted)" }}>{row.perm.key}</div>
+                  <div style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--text-muted)" }}>{row.perm.key}</div>
                 </td>
                 <td style={td}><Badge tone={riskTone(row.perm.risk)}>{row.perm.risk}</Badge>{row.perm.external && <> <Badge tone="#c084fc">external</Badge></>}</td>
                 <td style={td}>
@@ -93,5 +93,5 @@ export function ToolsPage() {
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "7px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

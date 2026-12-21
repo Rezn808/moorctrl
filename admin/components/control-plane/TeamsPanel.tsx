@@ -160,7 +160,7 @@ export function TeamsPanel({ overview, reload, notify }: Props) {
         {!operator.can_mutate && <InlineNote>Read-only: your access group does not include Agent Operations.</InlineNote>}
 
         {formOpen && (
-          <div style={{ border: "1px solid var(--accent)", borderRadius: 10, padding: 12, marginTop: 10, background: "var(--bg-primary)" }}>
+          <div style={{ border: "1px solid var(--border)", borderLeft: "2px solid var(--accent)", borderRadius: 0, padding: "8px 10px", marginTop: 8, background: "var(--tint-neutral)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
               <strong style={{ fontSize: 13 }}>{editing ? `Edit team · ${editing.name}` : "New AI team"}</strong>
               <Btn variant="ghost" onClick={closeForm}><X size={13} /> Close</Btn>
@@ -179,7 +179,7 @@ export function TeamsPanel({ overview, reload, notify }: Props) {
                 </Select>
               </Field>
             </FormGrid>
-            <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+            <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
               <FormGrid cols={2}>
                 <Field label="Description">
                   <TextInput value={description} maxLength={500} onChange={e => setDescription(e.target.value)} placeholder="What this team is." />
@@ -199,7 +199,7 @@ export function TeamsPanel({ overview, reload, notify }: Props) {
                   {members.map((member, index) => {
                     const agent = agentByID.get(member.agent_id);
                     return (
-                      <div key={index} style={{ display: "grid", gridTemplateColumns: "minmax(170px, 1.4fr) minmax(110px, .8fr) minmax(140px, 1fr) minmax(170px, 1.4fr) auto", gap: 6, alignItems: "end", border: "1px solid var(--border)", borderRadius: 8, padding: 8 }}>
+                      <div key={index} style={{ display: "grid", gridTemplateColumns: "minmax(170px, 1.4fr) minmax(110px, .8fr) minmax(140px, 1fr) minmax(170px, 1.4fr) auto", gap: 6, alignItems: "end", border: "1px solid var(--border)", borderRadius: 0, padding: "5px 7px", background: "var(--tint-neutral)" }}>
                         <Field label={index === 0 ? "Agent" : undefined}>
                           <Select value={member.agent_id} onChange={e => updateMember(index, { agent_id: e.target.value })}>
                             <option value="">Select agent…</option>
@@ -260,7 +260,7 @@ export function TeamsPanel({ overview, reload, notify }: Props) {
               </FormGrid>
 
               {!editing && (
-                <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 10 }}>
+                <div style={{ border: "1px solid var(--border)", borderRadius: 0, padding: "6px 8px", background: "var(--tint-neutral)" }}>
                   <CheckChip checked={addToWorkflow} disabled={!operator.can_mutate || workflows.length === 0} onChange={() => setAddToWorkflow(v => !v)}>
                     <strong>Create workflow block</strong> — add this team to a workflow as a new block
                   </CheckChip>
@@ -288,7 +288,7 @@ export function TeamsPanel({ overview, reload, notify }: Props) {
                 </div>
               )}
             </div>
-            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
               <Btn variant="primary" onClick={() => void submit()} disabled={busy === "submit" || !operator.can_mutate}>
                 {busy === "submit" ? "Saving…" : editing ? "Save team" : addToWorkflow ? "Create team + workflow block" : "Create team"}
               </Btn>
@@ -304,9 +304,9 @@ export function TeamsPanel({ overview, reload, notify }: Props) {
         )}
       </Panel>
 
-      <div style={{ display: "grid", gap: 12 }}>
+      <div style={{ display: "grid", gap: 8 }}>
         {overview.teams.map(team => (
-          <div key={team.id} style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 12, background: "var(--bg-secondary)", display: "grid", gap: 10 }}>
+          <div key={team.id} style={{ border: "1px solid var(--border)", borderRadius: 0, padding: "8px 10px", background: "var(--tint-neutral)", display: "grid", gap: 8 }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}>
               <div>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
@@ -316,7 +316,7 @@ export function TeamsPanel({ overview, reload, notify }: Props) {
                   <Badge tone="#60a5fa">{catalog.orchestration_modes.find(m => m.key === team.orchestration_mode)?.label || team.orchestration_mode}</Badge>
                   {!team.guardrails.require_human_approval && <Badge tone="#f87171">approval waived</Badge>}
                 </div>
-                <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 3, fontFamily: "monospace" }}>{team.key}</div>
+                <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 3, fontFamily: "var(--font-mono)" }}>{team.key}</div>
                 {team.goal && <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 4 }}><strong>Goal:</strong> {team.goal}</div>}
                 {team.description && <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>{team.description}</div>}
               </div>
@@ -404,5 +404,5 @@ function partIntersect(primary: string[], others: string[][]): string[] {
   return result;
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "7px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

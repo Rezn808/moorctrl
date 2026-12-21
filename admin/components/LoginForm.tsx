@@ -6,14 +6,24 @@ import { useAuth } from "@/contexts/AuthContext";
 
 const inputStyle: React.CSSProperties = {
   width: "100%",
-  padding: "10px 12px",
-  background: "var(--bg-tertiary)",
+  padding: "7px 9px",
+  background: "var(--bg-primary)",
   border: "1px solid var(--border)",
-  borderRadius: 7,
+  borderRadius: 0,
   color: "var(--text-primary)",
-  fontSize: 14,
+  fontSize: 12.5,
   outline: "none",
   boxSizing: "border-box",
+};
+
+const labelStyle: React.CSSProperties = {
+  fontFamily: "var(--font-mono)",
+  fontSize: 9.5,
+  letterSpacing: "0.1em",
+  textTransform: "uppercase",
+  color: "var(--text-muted)",
+  display: "block",
+  marginBottom: 4,
 };
 
 export function LoginForm() {
@@ -38,45 +48,49 @@ export function LoginForm() {
   };
 
   return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", padding: 24 }}>
-      <div style={{ width: "100%", maxWidth: 400 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18, justifyContent: "center" }}>
+    <div className="console-shell" style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", padding: 24 }}>
+      <div style={{ width: "100%", maxWidth: 380 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 9, marginBottom: 12 }}>
           <span style={{
-            width: 36, height: 36, borderRadius: 10, display: "inline-flex", alignItems: "center", justifyContent: "center",
+            width: 30, height: 30, borderRadius: 0, display: "inline-flex", alignItems: "center", justifyContent: "center",
             background: "rgba(138,180,248,0.14)", color: "var(--accent)", border: "1px solid var(--border)",
           }}>
-            <Anchor size={19} />
+            <Anchor size={16} />
           </span>
           <div>
-            <div style={{ fontSize: 21, fontWeight: 800, letterSpacing: -0.3 }}>
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: 15, fontWeight: 700, letterSpacing: "0.14em", textTransform: "uppercase", lineHeight: 1.2 }}>
               moor<span style={{ color: "var(--accent)" }}>Ctlr</span>
             </div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Open-source agent control plane</div>
+            <div style={{ fontSize: 9.5, fontFamily: "var(--font-mono)", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--text-muted)", marginTop: 2 }}>
+              Open-source agent control plane
+            </div>
           </div>
         </div>
         <form onSubmit={handleSubmit} style={{
-          padding: 28, background: "var(--bg-secondary)", borderRadius: 14,
-          border: "1px solid var(--border)", boxShadow: "0 20px 60px rgba(0,0,0,0.35)",
+          padding: "14px 16px", background: "var(--tint-neutral)",
+          borderTop: "none", borderRight: "none", borderBottom: "1px solid var(--border)", borderLeft: "2px solid var(--accent)",
         }}>
-          <h1 style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>Sign in to the console</h1>
-          <p style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 20, lineHeight: 1.5 }}>
+          <h1 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, fontFamily: "var(--font-mono)", letterSpacing: "0.12em", textTransform: "uppercase" }}>
+            Sign in to the console
+          </h1>
+          <p style={{ fontSize: 11.5, color: "var(--text-muted)", marginBottom: 12, lineHeight: 1.45 }}>
             Use the super-admin credentials from your server environment, or an operator account created by a super admin.
           </p>
           {error && (
             <div style={{
-              padding: "8px 12px", background: "rgba(242,139,130,0.14)", color: "var(--danger)",
-              borderRadius: 7, fontSize: 12, marginBottom: 14, border: "1px solid rgba(242,139,130,0.3)",
+              padding: "6px 8px", background: "rgba(242,139,130,0.10)", color: "var(--danger)",
+              borderLeft: "2px solid var(--danger)", fontSize: 11.5, marginBottom: 10,
             }}>{error}</div>
           )}
-          <label style={{ fontSize: 12, color: "var(--text-secondary)", display: "block", marginBottom: 5 }}>Email</label>
+          <label style={labelStyle}>Email</label>
           <input value={email} onChange={e => setEmail(e.target.value)} type="email" required autoComplete="username"
-            placeholder="admin@moorctl.local" style={{ ...inputStyle, marginBottom: 14 }} />
-          <label style={{ fontSize: 12, color: "var(--text-secondary)", display: "block", marginBottom: 5 }}>Password</label>
+            placeholder="admin@moorctl.local" style={{ ...inputStyle, marginBottom: 10 }} />
+          <label style={labelStyle}>Password</label>
           <input value={password} onChange={e => setPassword(e.target.value)} type="password" required autoComplete="current-password"
-            placeholder="••••••••" style={{ ...inputStyle, marginBottom: 20 }} />
+            placeholder="••••••••" style={{ ...inputStyle, marginBottom: 14 }} />
           <button type="submit" disabled={loading} style={{
-            width: "100%", padding: "10px 0", background: "var(--accent)", color: "#0f1117",
-            border: "none", borderRadius: 7, fontSize: 14, fontWeight: 700,
+            width: "100%", padding: "7px 0", background: "var(--accent)", color: "#0f1117",
+            border: "none", borderRadius: 0, fontSize: 12, fontWeight: 700, letterSpacing: "0.04em",
             cursor: loading ? "wait" : "pointer", opacity: loading ? 0.7 : 1,
           }}>
             {loading ? "Signing in…" : "Sign in"}

@@ -120,7 +120,7 @@ export function SkillsPanel({ overview, reload, notify }: Props) {
         {!operator.can_mutate && <InlineNote>Read-only: your access group does not include Agent Operations.</InlineNote>}
 
         {formOpen && (
-          <div style={{ border: "1px solid var(--accent)", borderRadius: 10, padding: 12, marginBottom: 12, background: "var(--bg-primary)" }}>
+          <div style={{ border: "1px solid var(--border)", borderLeft: "2px solid var(--accent)", borderRadius: 0, padding: "8px 10px", marginBottom: 8, background: "var(--tint-neutral)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
               <strong style={{ fontSize: 13 }}>{editing ? `Edit custom skill · ${editing.name}` : "New custom skill"}</strong>
               <Btn variant="ghost" onClick={closeForm}><X size={13} /> Close</Btn>
@@ -176,7 +176,7 @@ export function SkillsPanel({ overview, reload, notify }: Props) {
                 {catalog.tool_names.map(tool => (
                   <CheckChip key={tool} checked={toolNames.includes(tool)} disabled={!operator.can_mutate}
                     onChange={() => setToolNames(cur => cur.includes(tool) ? cur.filter(t => t !== tool) : [...cur, tool])}>
-                    <span style={{ fontFamily: "monospace", fontSize: 10 }}>{tool}</span>
+                    <span style={{ fontFamily: "var(--font-mono)", fontSize: 10 }}>{tool}</span>
                   </CheckChip>
                 ))}
               </div>
@@ -192,7 +192,7 @@ export function SkillsPanel({ overview, reload, notify }: Props) {
                 Always requires human approval
               </CheckChip>
             </div>
-            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
               <Btn variant="primary" onClick={() => void submit()} disabled={busy === "submit" || !operator.can_mutate}>
                 {busy === "submit" ? "Saving…" : editing ? "Save skill" : "Create skill"}
               </Btn>
@@ -217,7 +217,7 @@ export function SkillsPanel({ overview, reload, notify }: Props) {
                     <td style={td}>
                       <strong style={{ fontSize: 12 }}>{skill.name}</strong>{" "}
                       {skill.builtin ? <Badge tone="#60a5fa">built-in</Badge> : <Badge tone="#c084fc">custom</Badge>}
-                      <div style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "monospace" }}>{skill.key}{skill.category ? ` · ${skill.category}` : ""}</div>
+                      <div style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>{skill.key}{skill.category ? ` · ${skill.category}` : ""}</div>
                       <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 2, maxWidth: 320, lineHeight: 1.45 }}>{skill.description}</div>
                     </td>
                     <td style={td}>{stageByKey.get(skill.stage)?.label || skill.stage}<div style={{ fontSize: 10, color: "var(--text-muted)" }}>{stageByKey.get(skill.stage)?.name || ""}</div></td>
@@ -258,5 +258,5 @@ export function SkillsPanel({ overview, reload, notify }: Props) {
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "8px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

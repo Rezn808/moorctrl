@@ -65,22 +65,22 @@ export function OperationsPage() {
         badge={<Badge tone="#60a5fa">{overview.catalog.ai_permissions.length} AI permissions · {overview.catalog.stages.length} stages</Badge>}
       />
 
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14, borderBottom: "1px solid var(--border)", paddingBottom: 8 }}>
+      <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 8, borderBottom: "1px solid var(--border)", paddingBottom: 6 }}>
         {TABS.map(t => {
           const Icon = t.icon;
           const active = tab === t.key;
           return (
             <button key={t.key} type="button" onClick={() => selectTab(t.key)} style={{
-              display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 11px", borderRadius: 8,
-              fontSize: 12, fontWeight: active ? 700 : 500, cursor: "pointer",
+              display: "inline-flex", alignItems: "center", gap: 5, padding: "4px 7px", borderRadius: 0,
+              fontSize: 11.5, fontWeight: active ? 700 : 500, cursor: "pointer",
               border: `1px solid ${active ? "var(--accent)" : "var(--border)"}`,
-              background: active ? "var(--bg-tertiary)" : "var(--bg-secondary)",
+              background: active ? "rgba(138,180,248,0.10)" : "var(--tint-neutral)",
               color: active ? "var(--accent)" : "var(--text-secondary)",
             }}>
               <Icon size={14} /> {t.label}
               <span style={{
-                fontSize: 10, padding: "0 5px", borderRadius: 999, background: "var(--bg-primary)",
-                border: "1px solid var(--border)", color: "var(--text-muted)",
+                fontFamily: "var(--font-mono)", fontSize: 9.5, padding: "0 4px", borderRadius: 0, background: "var(--bg-primary)",
+                border: "1px solid var(--border)", color: "var(--text-muted)", lineHeight: 1.5,
               }}>{counts[t.key]}</span>
             </button>
           );

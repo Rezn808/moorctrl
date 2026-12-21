@@ -42,11 +42,11 @@ export function AuditPage() {
         badge={<Badge tone="#60a5fa">{overview.agents.length} agents · {runtime.providers_count} providers</Badge>}
       />
 
-      <section style={{ border: "1px solid var(--border)", borderRadius: 10, background: "var(--bg-secondary)", padding: 14, marginBottom: 16 }}>
-        <div className="section-title" style={{ marginBottom: 10 }}>Runtime debug</div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "6px 18px" }}>
+      <section className="hairline-panel">
+        <div className="panel-title" style={{ marginBottom: 6 }}>Runtime debug</div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "4px 14px" }}>
           {rows.map(([label, value]) => (
-            <div key={label} style={{ display: "flex", gap: 10, fontSize: 11, padding: "3px 0", borderBottom: "1px solid var(--border)" }}>
+            <div key={label} style={{ display: "flex", gap: 8, fontSize: 11, padding: "2px 0", borderBottom: "1px solid var(--border)" }}>
               <span style={{ color: "var(--text-muted)", minWidth: 120 }}>{label}</span>
               <span style={{ color: "var(--text-secondary)", wordBreak: "break-word" }}>{value}</span>
             </div>

@@ -280,7 +280,7 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
         {!canMutate && <InlineNote>Read-only: your access group does not include Agent Operations.</InlineNote>}
 
         {createOpen && (
-          <div style={{ border: "1px solid var(--accent)", borderRadius: 10, padding: 12, marginBottom: 12, background: "var(--bg-primary)" }}>
+          <div style={{ border: "1px solid var(--border)", borderLeft: "2px solid var(--accent)", borderRadius: 0, padding: "8px 10px", marginBottom: 8, background: "var(--tint-neutral)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
               <strong style={{ fontSize: 13 }}>New workflow</strong>
               <Btn variant="ghost" onClick={() => setCreateOpen(false)}><X size={13} /> Close</Btn>
@@ -306,7 +306,7 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
           </div>
         )}
 
-        <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 9, background: "var(--bg-primary)", marginBottom: 10, fontSize: 11, color: "var(--text-secondary)", lineHeight: 1.55 }}>
+        <div style={{ border: "1px solid var(--border)", borderLeft: "2px solid var(--accent)", borderRadius: 0, padding: "6px 8px", background: "var(--tint-neutral)", marginBottom: 8, fontSize: 11, color: "var(--text-secondary)", lineHeight: 1.55 }}>
           <strong>Compose the pipeline that fits your process.</strong>{" "}
           Stage blocks mark where work happens along the canonical listen → learn pipeline, AI agent and AI team blocks assign ownership of a stage, and approval gates force human review before the next step. Every save creates a new version; editing a published workflow moves it to draft until you publish the new version.
         </div>
@@ -319,7 +319,7 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
               const errors = wf.issues.filter(i => i.severity === "error").length;
               return (
                 <button key={wf.id} type="button" onClick={() => { setSelectedID(wf.id); setError(""); }} style={{
-                  textAlign: "left", padding: "8px 10px", borderRadius: 8, cursor: "pointer", fontFamily: "inherit",
+                  textAlign: "left", padding: "8px 10px", borderRadius: 0, cursor: "pointer", fontFamily: "inherit",
                   border: `1px solid ${active ? "var(--accent)" : "var(--border)"}`,
                   background: active ? "var(--bg-tertiary, var(--bg-primary))" : "var(--bg-primary)",
                   color: "var(--text-primary)", minWidth: 190, maxWidth: 280,
@@ -380,7 +380,7 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
               </Field>
             </FormGrid>
 
-            <div style={{ marginTop: 12 }}>
+            <div style={{ marginTop: 8 }}>
               <div style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5, color: "var(--text-muted)", marginBottom: 5 }}>Pipeline</div>
               {draftBlocks.length === 0 ? <Empty>No blocks yet.</Empty> : (
                 <div style={{ display: "flex", gap: 5, overflowX: "auto", paddingBottom: 4, alignItems: "center" }}>
@@ -388,7 +388,7 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
                     <span key={b.id} style={{ display: "inline-flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
                       {i > 0 && <span style={{ color: "var(--text-muted)", fontSize: 10 }}>→</span>}
                       <span title={`${b.type} · ${b.label}`} style={{
-                        display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 8px", borderRadius: 999,
+                        display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 8px", borderRadius: 0,
                         border: `1px solid ${typeTone(b.type)}66`, background: "var(--bg-primary)", fontSize: 10, whiteSpace: "nowrap",
                       }}>
                         <span style={{ color: typeTone(b.type), fontWeight: 700, textTransform: "uppercase", fontSize: 8 }}>{b.type}</span>
@@ -416,7 +416,7 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
                   return (
                     <div key={block.id} style={{
                       display: "flex", gap: 8, alignItems: "flex-start", border: `1px solid ${blockErrors.length ? "#f8717155" : "var(--border)"}`,
-                      borderRadius: 8, padding: 8, background: "var(--bg-primary)",
+                      borderRadius: 0, padding: "5px 7px", background: "var(--tint-neutral)",
                     }}>
                       <div style={{ fontSize: 10, color: "var(--text-muted)", width: 20, paddingTop: 2, textAlign: "right" }}>{index + 1}</div>
                       <div style={{ flex: 1, minWidth: 0 }}>
@@ -426,7 +426,7 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
                           {block.stage && <Badge tone="#94a3b8">{stageByKey.get(block.stage)?.label || block.stage}</Badge>}
                           {block.approval_gate && <Badge tone="#fbbf24">approval gate</Badge>}
                           <Badge>on failure: {block.on_failure || "stop"}</Badge>
-                          <span style={{ fontFamily: "monospace", fontSize: 9, color: "var(--text-muted)" }}>{block.id}</span>
+                          <span style={{ fontFamily: "var(--font-mono)", fontSize: 9, color: "var(--text-muted)" }}>{block.id}</span>
                         </div>
                         <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 3 }}>
                           {block.type === "agent" && (agent
@@ -539,7 +539,7 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
               </Field>
             </FormGrid>
 
-            <div style={{ marginTop: 12, overflowX: "auto" }}>
+            <div style={{ marginTop: 8, overflowX: "auto" }}>
               <div style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5, color: "var(--text-muted)", marginBottom: 5 }}>Version history</div>
               {selected.versions.length === 0 ? <Empty>No saved versions recorded.</Empty> : (
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
@@ -571,5 +571,5 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "6px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

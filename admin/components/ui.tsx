@@ -1,20 +1,22 @@
 "use client";
 
-export function Panel({ title, subtitle, right, children }: {
+import type { ReactNode } from "react";
+
+export function Panel({ title, subtitle, right, children, tint }: {
   title: string;
   subtitle?: string;
-  right?: React.ReactNode;
-  children: React.ReactNode;
+  right?: ReactNode;
+  children: ReactNode;
+  tint?: "accent";
 }) {
   return (
-    <section style={{
-      border: "1px solid var(--border)", borderRadius: 10,
-      background: "var(--bg-secondary)", padding: 14, marginBottom: 16,
-    }}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 10, alignItems: "flex-start", flexWrap: "wrap" }}>
+    <section
+      className={`hairline-panel${tint ? " hairline-panel-accent" : ""}`}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 6, alignItems: "flex-start", flexWrap: "wrap" }}>
         <div style={{ minWidth: 0 }}>
-          <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0 }}>{title}</h3>
-          {subtitle && <p style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 3, marginBottom: 0, lineHeight: 1.5 }}>{subtitle}</p>}
+          <h3 className="panel-title">{title}</h3>
+          {subtitle && <p style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.45 }}>{subtitle}</p>}
         </div>
         {right}
       </div>
@@ -26,13 +28,11 @@ export function Panel({ title, subtitle, right, children }: {
 export function Stat({ label, value, tone, sub }: {
   label: string; value: string | number; tone?: string; sub?: string;
 }) {
+  const longText = typeof value === "string" && value.length > 9;
   return (
-    <div style={{
-      border: "1px solid var(--border)", borderRadius: 8, padding: 10,
-      background: "var(--bg-tertiary, var(--bg-primary))",
-    }}>
-      <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{label}</div>
-      <div style={{ fontSize: 22, fontWeight: 700, color: tone }}>{value}</div>
+    <div className="stat-cell">
+      <div className="kv-label" style={{ marginBottom: 2 }}>{label}</div>
+      <div className="stat-value" style={{ color: tone, fontSize: longText ? 14 : undefined, wordBreak: longText ? "break-word" : undefined, lineHeight: longText ? 1.3 : undefined }}>{value}</div>
       {sub && <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.4 }}>{sub}</div>}
     </div>
   );
@@ -57,11 +57,16 @@ export function statusTone(status: string) {
 }
 
 export function Status({ value }: { value: string }) {
-  return <span style={{ color: statusTone(value), fontWeight: 600 }}>{value}</span>;
+  return (
+    <span style={{
+      color: statusTone(value), fontWeight: 600,
+      fontFamily: "var(--font-mono)", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.08em",
+    }}>{value}</span>
+  );
 }
 
-export function Empty({ children }: { children: React.ReactNode }) {
-  return <p style={{ color: "var(--text-muted)", fontSize: 12, margin: "8px 0" }}>{children}</p>;
+export function Empty({ children }: { children: ReactNode }) {
+  return <p style={{ color: "var(--text-muted)", fontSize: 11, margin: 0, padding: "6px 0", lineHeight: 1.5 }}>{children}</p>;
 }
 
 export function JsonBlock({ value, max = 6000 }: { value: unknown; max?: number }) {
@@ -77,9 +82,9 @@ export function JsonBlock({ value, max = 6000 }: { value: unknown; max?: number 
   if (text.length > max) text = text.slice(0, max) + "\n…";
   return (
     <pre style={{
-      margin: 0, padding: 8, borderRadius: 6, background: "var(--bg-primary)",
-      border: "1px solid var(--border)", fontSize: 11, overflowX: "auto",
-      whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 260,
+      margin: 0, padding: "6px 8px", borderRadius: 0, background: "var(--tint-neutral)",
+      border: "none", borderLeft: "1px solid var(--border)", fontSize: 10.5,
+      overflowX: "auto", whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 260,
     }}>{text}</pre>
   );
 }

@@ -86,11 +86,11 @@ export function AppFrame({ children }: { children: ReactNode }) {
 
   return (
     <ConsoleContext.Provider value={{ overview, reload, notify }}>
-      <div style={{ display: "flex", minHeight: "100vh", alignItems: "flex-start" }}>
+      <div className="console-shell" style={{ display: "flex", minHeight: "100vh", alignItems: "flex-start" }}>
         <Suspense fallback={null}>
           <Sidebar />
         </Suspense>
-        <main style={{ flex: 1, minWidth: 0, padding: "20px 26px 40px", maxWidth: 1560 }}>
+        <main style={{ flex: 1, minWidth: 0, padding: "12px 16px 20px", maxWidth: 1560 }}>
           {notice && (
             <div style={{ maxWidth: 1100 }}>
               <Notice tone="success">{notice}</Notice>
@@ -103,8 +103,8 @@ export function AppFrame({ children }: { children: ReactNode }) {
           ) : (
             children
           )}
-          <div style={{ marginTop: 18, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
-            <div style={{ fontSize: 10, color: "var(--text-muted)", lineHeight: 1.55 }}>
+          <div style={{ marginTop: 12, borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+            <div style={{ fontSize: 10, color: "var(--text-muted)", lineHeight: 1.5 }}>
               <strong style={{ color: "var(--text-secondary)" }}>Binding boundary:</strong> {overview.binding_note}
             </div>
           </div>

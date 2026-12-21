@@ -137,10 +137,10 @@ export function TracesPage() {
                   borderTop: "1px solid var(--border)", cursor: "pointer",
                   background: selectedTraceID === t.trace_id ? "var(--bg-tertiary)" : "transparent",
                 }}>
-                  <td style={{ ...td, fontFamily: "monospace", color: "var(--accent)" }}>{t.trace_id.slice(0, 12)}…</td>
+                  <td style={{ ...td, fontFamily: "var(--font-mono)", color: "var(--accent)" }}>{t.trace_id.slice(0, 12)}…</td>
                   <td style={td}>{t.kind}</td>
                   <td style={td}>{t.agent_name || "—"}{t.team_name ? ` · ${t.team_name}` : ""}</td>
-                  <td style={{ ...td, fontFamily: "monospace", fontSize: 10 }}>{t.model || "unknown"}</td>
+                  <td style={{ ...td, fontFamily: "var(--font-mono)", fontSize: 10 }}>{t.model || "unknown"}</td>
                   <td style={td}><Status value={t.status} /></td>
                   <td style={td}>{fmtDuration(t.duration_ms)}</td>
                   <td style={td}>{t.total_tokens}</td>
@@ -169,9 +169,9 @@ export function TracesPage() {
           ) : undefined}
         >
           {!detail ? <Empty>{detailLoading ? "Loading trace detail…" : "Trace not found."}</Empty> : (
-            <div style={{ display: "grid", gap: 12 }}>
+            <div style={{ display: "grid", gap: 8 }}>
               {detail.error && <div style={{ color: "#fca5a5", fontSize: 11 }}>{detail.error}</div>}
-              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 10, color: "var(--text-muted)" }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 10, color: "var(--text-muted)" }}>
                 <span>started {fmtDate(detail.started_at)}</span>
                 {detail.finished_at && <span>finished {fmtDate(detail.finished_at)}</span>}
                 {detail.agent_id && <span>agent key: {agentByID.get(detail.agent_id)?.key || detail.agent_id.slice(0, 8)}</span>}
@@ -199,7 +199,7 @@ export function TracesPage() {
                           <td style={td}><strong>{span.name}</strong>{span.tool_name ? ` · ${span.tool_name}` : ""}</td>
                           <td style={td}><Status value={span.status} /></td>
                           <td style={td}>{fmtDuration(span.duration_ms)}</td>
-                          <td style={{ ...td, fontFamily: "monospace", fontSize: 10 }}>{span.model || "—"}</td>
+                          <td style={{ ...td, fontFamily: "var(--font-mono)", fontSize: 10 }}>{span.model || "—"}</td>
                           <td style={td}>{span.tokens_in + span.tokens_out || "—"}</td>
                           <td style={td}>{span.cost_usd ? fmtCost(span.cost_usd) : "—"}</td>
                           <td style={td}>
@@ -219,7 +219,7 @@ export function TracesPage() {
                 )}
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 10 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 8 }}>
                 <div><div className="kv-label" style={{ marginBottom: 4 }}>Trace input</div><JsonBlock value={detail.input} max={4000} /></div>
                 <div><div className="kv-label" style={{ marginBottom: 4 }}>Trace output</div><JsonBlock value={detail.output} max={4000} /></div>
               </div>
@@ -231,5 +231,5 @@ export function TracesPage() {
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "6px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

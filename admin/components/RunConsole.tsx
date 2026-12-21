@@ -200,7 +200,7 @@ export function RunConsole({ onRunComplete }: { onRunComplete?: (result: RunAgen
           <Badge tone={selectedConnection.kind === "anthropic" ? "#c084fc" : "#94a3b8"}>
             {selectedConnection.kind === "anthropic" ? "Anthropic Messages API" : "OpenAI-compatible"}
           </Badge>
-          <span style={{ fontFamily: "monospace" }}>{selectedConnection.base_url}</span>
+          <span style={{ fontFamily: "var(--font-mono)" }}>{selectedConnection.base_url}</span>
           <span>·</span>
           <span>{selectedConnection.has_api_key ? `API key saved (${selectedConnection.api_key_hint})` : "no API key (keyless endpoint)"}</span>
           <span>·</span>
@@ -208,14 +208,14 @@ export function RunConsole({ onRunComplete }: { onRunComplete?: (result: RunAgen
         </div>
       )}
 
-      <div style={{ marginTop: 10 }}>
+      <div style={{ marginTop: 8 }}>
         <Field label="Prompt" required>
           <TextArea value={runPrompt} rows={3} maxLength={8000} onChange={e => setRunPrompt(e.target.value)}
             placeholder="e.g. Remember that my preferred currency is EUR, then confirm what you stored."
             disabled={!operator.can_mutate || runBusy} />
         </Field>
       </div>
-      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 10 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
         <Btn variant="primary" onClick={() => void runAgent()} disabled={!operator.can_mutate || runBusy || !runAgentID || !providerUsable}>
           <Play size={12} /> {runBusy ? "Running…" : "Run agent"}
         </Btn>
@@ -229,12 +229,12 @@ export function RunConsole({ onRunComplete }: { onRunComplete?: (result: RunAgen
         </InlineNote>
       </div>
       {runError && (
-        <div style={{ marginTop: 10, border: "1px solid #f8717155", borderRadius: 8, padding: "8px 10px", color: "#fca5a5", fontSize: 12, background: "var(--bg-primary)", whiteSpace: "pre-wrap", lineHeight: 1.5 }}>
+        <div style={{ marginTop: 8, border: "1px solid #f8717155", borderLeft: "2px solid #f87171", borderRadius: 0, padding: "6px 8px", color: "#fca5a5", fontSize: 11.5, background: "var(--tint-neutral)", whiteSpace: "pre-wrap", lineHeight: 1.45 }}>
           {runError}
         </div>
       )}
       {runResult && (
-        <div style={{ marginTop: 12, border: "1px solid var(--border)", borderRadius: 10, padding: 12, background: "var(--bg-primary)" }}>
+        <div style={{ marginTop: 8, border: "1px solid var(--border)", borderLeft: "2px solid var(--accent)", borderRadius: 0, padding: "8px 10px", background: "var(--tint-neutral)" }}>
           <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
             <Badge tone={statusTone("active")}>{runResult.status}</Badge>
             <Badge>{runResult.model}</Badge>
@@ -242,11 +242,11 @@ export function RunConsole({ onRunComplete }: { onRunComplete?: (result: RunAgen
             {runResult.team_name && <Badge tone="#c084fc">team · {runResult.team_name}</Badge>}
             <Badge tone={autonomyTone(runResult.autonomy)}>{autonomyLabel(runResult.autonomy)}</Badge>
             {runResult.approval_required && <Badge tone="#fbbf24">human approval required for external actions</Badge>}
-            <Link href={`/traces?trace=${encodeURIComponent(runResult.trace_id)}`} className="soft-link" style={{ fontFamily: "monospace" }}>
+            <Link href={`/traces?trace=${encodeURIComponent(runResult.trace_id)}`} className="soft-link" style={{ fontFamily: "var(--font-mono)" }}>
               trace {runResult.trace_id.slice(0, 8)}… →
             </Link>
           </div>
-          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 10, color: "var(--text-muted)", marginBottom: 8 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 10, color: "var(--text-muted)", marginBottom: 8 }}>
             <span>steps: {runResult.iterations}</span>
             <span>tokens: {runResult.tokens_in} in / {runResult.tokens_out} out</span>
             <span>est. cost: {fmtCost(runResult.cost_usd)}</span>
@@ -257,15 +257,15 @@ export function RunConsole({ onRunComplete }: { onRunComplete?: (result: RunAgen
             {runResult.response}
           </div>
           {runResult.tool_calls.length > 0 && (
-            <div style={{ marginTop: 10, borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+            <div style={{ marginTop: 8, borderTop: "1px solid var(--border)", paddingTop: 6 }}>
               <div style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5, color: "var(--text-muted)", marginBottom: 5 }}>Tool calls</div>
               <div style={{ display: "grid", gap: 5 }}>
                 {runResult.tool_calls.map((tc, i) => (
                   <div key={i} style={{ fontSize: 11, lineHeight: 1.5 }}>
                     <span style={{ color: tc.ok ? "#4ade80" : "#f87171" }}>{tc.ok ? "✓" : "✕"}</span>{" "}
-                    <strong style={{ fontFamily: "monospace" }}>{tc.name}</strong>
+                    <strong style={{ fontFamily: "var(--font-mono)" }}>{tc.name}</strong>
                     <span style={{ color: "var(--text-muted)" }}> ({fmtDuration(tc.duration_ms)})</span>{" "}
-                    <span style={{ color: "var(--text-secondary)", fontFamily: "monospace", fontSize: 10 }}>{tc.arguments}</span>
+                    <span style={{ color: "var(--text-secondary)", fontFamily: "var(--font-mono)", fontSize: 10 }}>{tc.arguments}</span>
                     <div style={{ color: tc.ok ? "var(--text-secondary)" : "#fca5a5", marginLeft: 14, whiteSpace: "pre-wrap" }}>{tc.result_preview}</div>
                   </div>
                 ))}

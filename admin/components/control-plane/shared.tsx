@@ -4,8 +4,8 @@ import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, ReactNod
 import type { ControlPlaneAIPermission } from "@/lib/api";
 
 export const inputStyle: CSSProperties = {
-  width: "100%", padding: "7px 9px", borderRadius: 7, border: "1px solid var(--border)",
-  background: "var(--bg-primary)", color: "var(--text-primary)", fontSize: 12, fontFamily: "inherit",
+  width: "100%", padding: "5px 7px", borderRadius: 0, border: "1px solid var(--border)",
+  background: "var(--bg-primary)", color: "var(--text-primary)", fontSize: 11.5, fontFamily: "inherit",
 };
 
 export function riskTone(risk: string): string {
@@ -58,10 +58,11 @@ export function Badge({ children, tone, title, outline }: {
   const color = tone || "var(--text-muted)";
   return (
     <span title={title} style={{
-      display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 7px", borderRadius: 999,
-      fontSize: 10, fontWeight: 600, lineHeight: 1.4, color, whiteSpace: "nowrap",
-      border: `1px solid ${outline ? color : "transparent"}`,
-      background: color.startsWith("#") ? `${color}1f` : "var(--bg-tertiary, var(--bg-primary))",
+      display: "inline-flex", alignItems: "center", gap: 3, padding: "1px 5px", borderRadius: 0,
+      fontSize: 9.5, fontWeight: 600, lineHeight: 1.5, color, whiteSpace: "nowrap",
+      fontFamily: "var(--font-mono)", letterSpacing: "0.03em",
+      border: `1px solid ${outline ? color : color.startsWith("#") ? `${color}59` : "var(--border)"}`,
+      background: color.startsWith("#") ? `${color}14` : "var(--bg-secondary)",
     }}>{children}</span>
   );
 }
@@ -70,9 +71,9 @@ export function Field({ label, hint, children, required }: {
   label?: string; hint?: ReactNode; children: ReactNode; required?: boolean;
 }) {
   return (
-    <label style={{ display: "grid", gap: 4, fontSize: 11 }}>
+    <label style={{ display: "grid", gap: 3, fontSize: 11 }}>
       {label && (
-        <span style={{ color: "var(--text-secondary)", fontWeight: 600 }}>
+        <span style={{ color: "var(--text-muted)", fontFamily: "var(--font-mono)", fontSize: 9.5, letterSpacing: "0.1em", textTransform: "uppercase" }}>
           {label}{required && <span style={{ color: "#fb923c" }}> *</span>}
         </span>
       )}
@@ -97,7 +98,7 @@ export function Select({ style, children, ...rest }: SelectHTMLAttributes<HTMLSe
 type BtnVariant = "primary" | "secondary" | "danger" | "success" | "ghost";
 export function Btn({ variant = "secondary", style, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: BtnVariant }) {
   const palette: Record<BtnVariant, CSSProperties> = {
-    primary: { background: "var(--accent)", color: "#fff", border: "1px solid var(--accent)" },
+    primary: { background: "var(--accent)", color: "#0f1117", border: "1px solid var(--accent)" },
     secondary: { background: "var(--bg-secondary)", color: "var(--text-primary)", border: "1px solid var(--border)" },
     danger: { background: "transparent", color: "var(--danger, #f87171)", border: "1px solid var(--border)" },
     success: { background: "transparent", color: "#4ade80", border: "1px solid var(--border)" },
@@ -108,7 +109,7 @@ export function Btn({ variant = "secondary", style, ...rest }: ButtonHTMLAttribu
       type="button"
       {...rest}
       style={{
-        display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 10px", borderRadius: 7,
+        display: "inline-flex", alignItems: "center", gap: 4, padding: "5px 8px", borderRadius: 0,
         fontSize: 11, fontWeight: 600, cursor: rest.disabled ? "not-allowed" : "pointer",
         opacity: rest.disabled ? 0.55 : 1, fontFamily: "inherit", whiteSpace: "nowrap",
         ...palette[variant], ...style,
@@ -122,14 +123,14 @@ export function Notice({ tone = "error", children }: { tone?: "error" | "success
   const border = tone === "error" ? "#f8717155" : tone === "success" ? "#4ade8055" : tone === "warning" ? "#fbbf2455" : "var(--border)";
   return (
     <div style={{
-      color, border: `1px solid ${border}`, background: "var(--bg-primary)", borderRadius: 8,
-      padding: "8px 10px", fontSize: 12, marginBottom: 10, whiteSpace: "pre-wrap", lineHeight: 1.5,
+      color, border: `1px solid ${border}`, background: "var(--tint-neutral)", borderRadius: 0,
+      borderLeft: `2px solid ${border}`, padding: "6px 8px", fontSize: 11.5, marginBottom: 8, whiteSpace: "pre-wrap", lineHeight: 1.45,
     }}>{children}</div>
   );
 }
 
 export function InlineNote({ children }: { children: ReactNode }) {
-  return <p style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5, margin: 0 }}>{children}</p>;
+  return <p style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.45, margin: 0 }}>{children}</p>;
 }
 
 export function permissionTitle(perm?: ControlPlaneAIPermission): string {
@@ -170,11 +171,11 @@ export function PermissionPicker({ permissions, selected, onToggle, grantable, d
   const allowed = grantable ? new Set(grantable) : null;
   const chosen = new Set(selected);
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: 8 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: 6 }}>
       {groups.map(group => (
-        <div key={group} style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 9, background: "var(--bg-primary)" }}>
-          <div style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5, color: "var(--text-muted)", marginBottom: 6 }}>{group}</div>
-          <div style={{ display: "grid", gap: 6 }}>
+        <div key={group} style={{ border: "1px solid var(--border)", borderRadius: 0, padding: "6px 8px", background: "var(--tint-neutral)" }}>
+          <div className="kv-label" style={{ marginBottom: 5 }}>{group}</div>
+          <div style={{ display: "grid", gap: 4 }}>
             {permissions.filter(p => p.group === group).map(perm => {
               const canGrant = !allowed || allowed.has(perm.key);
               const locked = disabled || !canGrant;
@@ -211,10 +212,10 @@ export function CheckChip({ checked, onChange, children, title, disabled }: {
 }) {
   return (
     <label title={title} style={{
-      display: "inline-flex", alignItems: "center", gap: 5, padding: "4px 8px", borderRadius: 999,
+      display: "inline-flex", alignItems: "center", gap: 4, padding: "3px 6px", borderRadius: 0,
       border: `1px solid ${checked ? "var(--accent)" : "var(--border)"}`,
-      background: checked ? "var(--bg-tertiary, var(--bg-primary))" : "transparent",
-      fontSize: 11, cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.6 : 1,
+      background: checked ? "var(--tint-neutral-strong)" : "transparent",
+      fontSize: 10.5, cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.6 : 1,
     }}>
       <input type="checkbox" checked={checked} disabled={disabled} onChange={onChange} style={{ accentColor: "var(--accent)", margin: 0 }} />
       {children}
@@ -223,9 +224,9 @@ export function CheckChip({ checked, onChange, children, title, disabled }: {
 }
 
 export function Toolbar({ children }: { children: ReactNode }) {
-  return <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>{children}</div>;
+  return <div style={{ display: "flex", gap: 5, flexWrap: "wrap", alignItems: "center" }}>{children}</div>;
 }
 
 export function FormGrid({ children, cols = 2 }: { children: ReactNode; cols?: number }) {
-  return <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(${cols === 1 ? 320 : 220}px, 1fr))`, gap: 10 }}>{children}</div>;
+  return <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(${cols === 1 ? 320 : 200}px, 1fr))`, gap: 8 }}>{children}</div>;
 }

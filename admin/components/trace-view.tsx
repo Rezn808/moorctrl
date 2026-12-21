@@ -8,7 +8,7 @@ export function JsonMini({ value, max = 600 }: { value: unknown; max?: number })
   let text = "";
   try { text = typeof value === "string" ? value : JSON.stringify(value); } catch { text = String(value); }
   if (text.length > max) text = text.slice(0, max) + "…";
-  return <pre style={{ margin: 0, padding: 6, borderRadius: 5, background: "var(--bg-secondary)", border: "1px solid var(--border)", fontSize: 10, overflowX: "auto", maxHeight: 140, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{text || "—"}</pre>;
+  return <pre style={{ margin: 0, padding: "5px 6px", borderRadius: 0, background: "var(--tint-neutral)", border: "none", borderLeft: "1px solid var(--border)", fontSize: 10, overflowX: "auto", maxHeight: 140, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{text || "—"}</pre>;
 }
 
 export function TraceStageStrip({ stages, spans, selectedStage, onSelectStage }: {
@@ -18,7 +18,7 @@ export function TraceStageStrip({ stages, spans, selectedStage, onSelectStage }:
   onSelectStage: (key: string) => void;
 }) {
   return (
-    <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 4 }}>
+    <div style={{ display: "flex", gap: 4, overflowX: "auto", paddingBottom: 3 }}>
       {stages.map(stage => {
         const matched = spans.filter(s => stage.span_match.includes(s.stage));
         const failed = matched.some(s => s.status === "failed");
@@ -29,12 +29,12 @@ export function TraceStageStrip({ stages, spans, selectedStage, onSelectStage }:
         const cost = matched.reduce((sum, s) => sum + Number(s.cost_usd || 0), 0);
         return (
           <button key={stage.key} type="button" onClick={() => onSelectStage(stage.key)} style={{
-            minWidth: 128, padding: 8, borderRadius: 8, textAlign: "left", cursor: "pointer",
+            minWidth: 122, padding: "6px 7px", borderRadius: 0, textAlign: "left", cursor: "pointer",
             border: `1px solid ${selectedStage === stage.key ? "var(--accent)" : "var(--border)"}`,
-            background: selectedStage === stage.key ? "var(--bg-tertiary)" : "var(--bg-primary)",
+            background: selectedStage === stage.key ? "rgba(138,180,248,0.10)" : "var(--tint-neutral)",
             color: "var(--text-primary)",
           }}>
-            <div style={{ fontSize: 9, color: "var(--text-muted)", letterSpacing: 0.4 }}>{stage.label}</div>
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: 8.5, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--text-muted)" }}>{stage.label}</div>
             <div style={{ marginTop: 4 }}><Status value={status} /></div>
             <div style={{ fontSize: 9, color: "var(--text-muted)", marginTop: 4 }}>
               {matched.length ? `${fmtDuration(duration)} · ${tokens} tok` : "no spans"}
@@ -51,7 +51,7 @@ export function StageDetail({ stage, spans }: { stage?: ControlPlaneStage; spans
   if (!stage) return null;
   const matched = spans.filter(s => stage.span_match.includes(s.stage));
   return (
-    <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 10, background: "var(--bg-primary)" }}>
+    <div className="cell-box">
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4, flexWrap: "wrap" }}>
         <strong style={{ fontSize: 12 }}>{stage.label} · {stage.name}</strong>
         <span style={{ fontSize: 10, color: "var(--text-muted)" }}>{matched.length} span{matched.length === 1 ? "" : "s"}</span>

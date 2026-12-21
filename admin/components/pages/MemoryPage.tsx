@@ -101,7 +101,7 @@ export function MemoryPage() {
               </tr></thead>
               <tbody>{facts.map(fact => (
                 <tr key={fact.id} style={{ borderTop: "1px solid var(--border)", verticalAlign: "top" }}>
-                  <td style={{ ...td, fontFamily: "monospace", fontSize: 11, whiteSpace: "nowrap" }}>{fact.key}</td>
+                  <td style={{ ...td, fontFamily: "var(--font-mono)", fontSize: 11, whiteSpace: "nowrap" }}>{fact.key}</td>
                   <td style={{ ...td, maxWidth: 700, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{fact.content}</td>
                   <td style={{ ...td, whiteSpace: "nowrap", color: "var(--text-muted)" }}>{fmtDate(fact.updated_at)}</td>
                 </tr>
@@ -138,7 +138,7 @@ export function MemoryPage() {
                   <td style={{ ...td, whiteSpace: "nowrap", color: "var(--text-muted)" }}>{fmtDate(t.created_at)}</td>
                   <td style={{ ...td, whiteSpace: "nowrap" }}>{t.agent_name || "—"}</td>
                   <td style={td}><Badge tone={t.role === "assistant" ? "#60a5fa" : "#94a3b8"}>{t.role}</Badge></td>
-                  <td style={{ ...td, fontFamily: "monospace", fontSize: 11, whiteSpace: "nowrap" }}>{t.session_id}</td>
+                  <td style={{ ...td, fontFamily: "var(--font-mono)", fontSize: 11, whiteSpace: "nowrap" }}>{t.session_id}</td>
                   <td style={{ ...td, maxWidth: 640, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{t.content_preview || "—"}</td>
                   <td style={td}>{t.token_count}</td>
                 </tr>
@@ -151,5 +151,5 @@ export function MemoryPage() {
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "7px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

@@ -288,7 +288,7 @@ export function ProvidersPanel({ overview, reload, notify }: Props) {
         {error && <div style={{ color: "#fca5a5", fontSize: 12, marginTop: 10, whiteSpace: "pre-wrap" }}>{error}</div>}
 
         {formOpen && (
-          <div style={{ border: "1px solid var(--accent)", borderRadius: 10, padding: 12, marginTop: 12, background: "var(--bg-primary)" }}>
+          <div style={{ border: "1px solid var(--border)", borderLeft: "2px solid var(--accent)", borderRadius: 0, padding: "8px 10px", marginTop: 8, background: "var(--tint-neutral)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
               <strong style={{ fontSize: 13 }}>{editing ? `Edit connection · ${editing.name}` : "New provider connection"}</strong>
               <Btn variant="ghost" onClick={closeForm}><X size={13} /> Close</Btn>
@@ -343,7 +343,7 @@ export function ProvidersPanel({ overview, reload, notify }: Props) {
               )}
             </FormGrid>
 
-            <div style={{ marginTop: 12, border: "1px solid var(--border)", borderRadius: 8, padding: 10 }}>
+            <div style={{ marginTop: 8, border: "1px solid var(--border)", borderRadius: 0, padding: "6px 8px", background: "var(--tint-neutral)" }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 6 }}>
                 <div>
                   <div style={{ fontSize: 11, fontWeight: 700 }}>Models</div>
@@ -361,10 +361,10 @@ export function ProvidersPanel({ overview, reload, notify }: Props) {
                   ? <span style={{ fontSize: 11, color: "var(--text-muted)" }}>No models yet — fetch them from the provider or add one below.</span>
                   : modelOptions.map(model => (
                     <span key={model} style={{
-                      display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 8px", borderRadius: 999,
+                      display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 6px", borderRadius: 0,
                       border: "1px solid var(--border)", background: "var(--bg-secondary)", fontSize: 11,
                     }}>
-                      <span style={{ fontFamily: "monospace", fontSize: 10 }}>{model}</span>
+                      <span style={{ fontFamily: "var(--font-mono)", fontSize: 10 }}>{model}</span>
                       <button type="button" onClick={() => removeModel(model)} title={`Remove ${model}`} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: 0, display: "inline-flex" }}>
                         <X size={11} />
                       </button>
@@ -394,7 +394,7 @@ export function ProvidersPanel({ overview, reload, notify }: Props) {
               </div>
             </div>
 
-            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
               <Btn variant="primary" onClick={() => void submit()} disabled={busy !== "" || !canMutate}>
                 {busy === "submit" ? "Saving…" : editing ? "Save connection" : "Create connection"}
               </Btn>
@@ -443,7 +443,7 @@ export function ProvidersPanel({ overview, reload, notify }: Props) {
                         </div>
                       )}
                     </td>
-                    <td style={{ ...td, maxWidth: 240, wordBreak: "break-all", fontFamily: "monospace", fontSize: 10, color: "var(--text-secondary)" }}>{p.base_url}</td>
+                    <td style={{ ...td, maxWidth: 240, wordBreak: "break-all", fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--text-secondary)" }}>{p.base_url}</td>
                     <td style={td}>
                       {p.models.length === 0 ? <span style={{ color: "var(--text-muted)" }}>none listed</span> : (
                         <span style={{ display: "inline-flex", flexWrap: "wrap", gap: 4 }}>
@@ -482,5 +482,5 @@ export function ProvidersPanel({ overview, reload, notify }: Props) {
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "9px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

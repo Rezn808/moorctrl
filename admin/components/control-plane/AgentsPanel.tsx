@@ -192,7 +192,7 @@ export function AgentsPanel({ overview, reload, notify }: Props) {
         {error && <div style={{ marginTop: 8 }}><div style={{ color: "#fca5a5", fontSize: 12, whiteSpace: "pre-wrap" }}>{error}</div></div>}
 
         {formOpen && (
-          <div style={{ border: "1px solid var(--accent)", borderRadius: 10, padding: 12, marginTop: 10, background: "var(--bg-primary)" }}>
+          <div style={{ border: "1px solid var(--border)", borderLeft: "2px solid var(--accent)", borderRadius: 0, padding: "8px 10px", marginTop: 8, background: "var(--tint-neutral)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
               <strong style={{ fontSize: 13 }}>{editing ? `Edit agent · ${editing.name}` : "New AI agent"}</strong>
               <Btn variant="ghost" onClick={closeForm}><X size={13} /> Close</Btn>
@@ -214,7 +214,7 @@ export function AgentsPanel({ overview, reload, notify }: Props) {
                 <TextInput value={model} maxLength={80} onChange={e => setModel(e.target.value)} placeholder="e.g. gpt-4o-mini, claude-sonnet-4-5, qwen2.5:14b" />
               </Field>
             </FormGrid>
-            <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+            <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
               <Field label="Description">
                 <TextInput value={description} maxLength={500} onChange={e => setDescription(e.target.value)} placeholder="What this agent is responsible for." />
               </Field>
@@ -296,7 +296,7 @@ export function AgentsPanel({ overview, reload, notify }: Props) {
               </Field>
 
               {!editing && (
-                <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 10 }}>
+                <div style={{ border: "1px solid var(--border)", borderRadius: 0, padding: "6px 8px", background: "var(--tint-neutral)" }}>
                   <CheckChip checked={addToWorkflow} disabled={!operator.can_mutate || workflows.length === 0} onChange={toggleWorkflow}>
                     <strong>Create workflow block</strong> — add this agent to a workflow as a new block
                   </CheckChip>
@@ -330,7 +330,7 @@ export function AgentsPanel({ overview, reload, notify }: Props) {
                 </div>
               )}
             </div>
-            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
               <Btn variant="primary" onClick={() => void submit()} disabled={busy === "submit" || !operator.can_mutate}>
                 {busy === "submit" ? "Saving…" : editing ? "Save agent" : addToWorkflow ? "Create agent + workflow block" : "Create agent"}
               </Btn>
@@ -346,11 +346,11 @@ export function AgentsPanel({ overview, reload, notify }: Props) {
         )}
       </Panel>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 8 }}>
         {overview.agents.map(agent => {
           const stageCovered = new Set(agent.skill_details.filter(s => s.satisfied).map(s => s.stage));
           return (
-            <div key={agent.id} style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 12, background: "var(--bg-secondary)", display: "grid", gap: 8, alignContent: "start" }}>
+            <div key={agent.id} style={{ border: "1px solid var(--border)", borderRadius: 0, padding: "8px 10px", background: "var(--tint-neutral)", display: "grid", gap: 8, alignContent: "start" }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
@@ -361,7 +361,7 @@ export function AgentsPanel({ overview, reload, notify }: Props) {
                     {!agent.guardrails.require_human_approval && <Badge tone="#f87171">approval waived</Badge>}
                   </div>
                   <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 3 }}>
-                    <span style={{ fontFamily: "monospace" }}>{agent.key}</span>
+                    <span style={{ fontFamily: "var(--font-mono)" }}>{agent.key}</span>
                     {agent.role ? ` · ${agent.role}` : ""}{agent.model ? ` · model ${agent.model}` : " · runtime default model"}
                   </div>
                 </div>

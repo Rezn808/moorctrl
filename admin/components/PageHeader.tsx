@@ -13,22 +13,23 @@ export function PageHeader({ icon, title, subtitle, badge, onRefresh, refreshing
   actions?: ReactNode;
 }) {
   return (
-    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 14, flexWrap: "wrap", marginBottom: 14 }}>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, flexWrap: "wrap", marginBottom: 9 }}>
       <div style={{ minWidth: 0 }}>
         <h1 style={{
-          display: "flex", alignItems: "center", gap: 10, margin: 0,
-          fontSize: 19, fontWeight: 700, letterSpacing: 1.1, textTransform: "uppercase",
+          display: "flex", alignItems: "center", gap: 7, margin: 0,
+          fontFamily: "var(--font-mono)", fontSize: 20, fontWeight: 700,
+          letterSpacing: "0.06em", textTransform: "uppercase", lineHeight: 1.15,
         }}>
           {icon}
           {title}
         </h1>
         {subtitle && (
-          <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "6px 0 0", maxWidth: 900, lineHeight: 1.55 }}>
+          <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "3px 0 0", maxWidth: 900, lineHeight: 1.45 }}>
             {subtitle}
           </p>
         )}
       </div>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+      <div style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
         {badge}
         {onRefresh && (
           <button type="button" className="pill-button" onClick={() => void onRefresh()} disabled={refreshing}>

@@ -62,7 +62,7 @@ export function SecurityPanel({ overview }: Props) {
 
   return (
     <div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8, marginBottom: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8, marginBottom: 10 }}>
         <Stat label="Active agents" value={`${totals.agents_active} / ${totals.agents}`} sub={`${totals.agents_draft} draft · ${totals.agents_paused} paused`} />
         <Stat label="Sensitive grants" value={totals.sensitive_grants ?? 0} tone={(totals.sensitive_grants ?? 0) > 0 ? "#fb923c" : undefined} sub="high + critical AI permissions held by agents" />
         <Stat label="External grants" value={totals.external_grants ?? 0} sub="permissions that can reach providers" />
@@ -78,8 +78,8 @@ export function SecurityPanel({ overview }: Props) {
         subtitle="Console tabs decide what people can do in moorCtlr. AI permissions are bounded by what your own console access can grant."
         right={<Badge tone={operator.is_super_admin ? "#f87171" : "#60a5fa"}>{operator.is_super_admin ? "Super admin" : "Delegated operator"}</Badge>}
       >
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10, fontSize: 11 }}>
-          <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 10, background: "var(--bg-primary)" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 8, fontSize: 11 }}>
+          <div className="cell-box">
             <div style={{ fontWeight: 700, marginBottom: 4 }}>Account</div>
             <div style={{ color: "var(--text-secondary)" }}>{operator.email}</div>
             <div style={{ color: "var(--text-muted)", marginTop: 4, lineHeight: 1.5 }}>
@@ -90,7 +90,7 @@ export function SecurityPanel({ overview }: Props) {
                   : "Read-only for the control plane: your console tabs do not include Agent Operations."}
             </div>
           </div>
-          <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 10, background: "var(--bg-primary)" }}>
+          <div className="cell-box">
             <div style={{ fontWeight: 700, marginBottom: 4 }}>Your console permissions</div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
               {operator.console_permissions.length === 0
@@ -98,7 +98,7 @@ export function SecurityPanel({ overview }: Props) {
                 : operator.console_permissions.map(key => <Badge key={key} tone="#94a3b8">{key}</Badge>)}
             </div>
           </div>
-          <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 10, background: "var(--bg-primary)" }}>
+          <div className="cell-box">
             <div style={{ fontWeight: 700, marginBottom: 4 }}>AI permissions you can grant</div>
             <PermissionChips keys={operator.grantable_ai_permissions} catalog={catalog.ai_permissions} max={8} />
             <div style={{ color: "var(--text-muted)", marginTop: 5, lineHeight: 1.5 }}>
@@ -165,7 +165,7 @@ export function SecurityPanel({ overview }: Props) {
         {error && <div style={{ color: "#fca5a5", fontSize: 12, marginTop: 8 }}>{error}</div>}
 
         {decision && (
-          <div style={{ marginTop: 12, border: `1px solid ${decision.allowed ? "#4ade8066" : "#f8717166"}`, borderRadius: 8, padding: 10, background: "var(--bg-primary)" }}>
+          <div style={{ marginTop: 8, border: "1px solid var(--border)", borderLeft: `2px solid ${decision.allowed ? "#4ade80" : "#f87171"}`, borderRadius: 0, padding: "6px 8px", background: "var(--tint-neutral)" }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
               <Badge tone={decision.allowed ? "#4ade80" : "#f87171"}>{decision.decision.toUpperCase()}</Badge>
               {decision.approval_required && <Badge tone="#fbbf24">human approval required</Badge>}
@@ -191,7 +191,7 @@ export function SecurityPanel({ overview }: Props) {
               {decision.checks.map((check, i) => (
                 <div key={i} style={{ display: "flex", gap: 6, fontSize: 11, lineHeight: 1.45 }}>
                   <span style={{ color: check.passed ? "#4ade80" : "#f87171", width: 14 }}>{check.passed ? "✓" : "✕"}</span>
-                  <span style={{ fontFamily: "monospace", color: "var(--text-muted)", minWidth: 124 }}>{check.name}</span>
+                  <span style={{ fontFamily: "var(--font-mono)", color: "var(--text-muted)", minWidth: 124 }}>{check.name}</span>
                   <span style={{ color: "var(--text-secondary)" }}>{check.detail}</span>
                 </div>
               ))}
@@ -222,7 +222,7 @@ export function SecurityPanel({ overview }: Props) {
               {catalog.ai_permissions.map(perm => (
                 <tr key={perm.key} style={{ borderTop: "1px solid var(--border)", verticalAlign: "top" }}>
                   <td style={td}><strong>{perm.label}</strong><div style={{ fontSize: 10, color: "var(--text-muted)", maxWidth: 320, lineHeight: 1.45 }}>{perm.description}</div></td>
-                  <td style={{ ...td, fontFamily: "monospace", fontSize: 10 }}>{perm.key}</td>
+                  <td style={{ ...td, fontFamily: "var(--font-mono)", fontSize: 10 }}>{perm.key}</td>
                   <td style={td}>{perm.group}</td>
                   <td style={td}><Badge tone={riskTone(perm.risk)}>{perm.risk}</Badge></td>
                   <td style={td}>{perm.external ? <Badge tone="#c084fc">external</Badge> : <span style={{ color: "var(--text-muted)" }}>none</span>}</td>
@@ -240,7 +240,7 @@ export function SecurityPanel({ overview }: Props) {
         </div>
       </Panel>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 8 }}>
         <Panel title="Security rules enforced by the control plane" subtitle="Implemented in the server, not just documented.">
           <div style={{ display: "grid", gap: 6 }}>
             {security.rules.map((rule, i) => (
@@ -275,5 +275,5 @@ export function SecurityPanel({ overview }: Props) {
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "7px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

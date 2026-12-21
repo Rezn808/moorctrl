@@ -65,9 +65,9 @@ export function RunPage() {
               </tr></thead>
               <tbody>{traces.map(t => (
                 <tr key={t.trace_id} style={{ borderTop: "1px solid var(--border)" }}>
-                  <td style={td}><Link href={`/traces?trace=${encodeURIComponent(t.trace_id)}`} className="soft-link" style={{ fontFamily: "monospace" }}>{t.trace_id.slice(0, 10)}…</Link></td>
+                  <td style={td}><Link href={`/traces?trace=${encodeURIComponent(t.trace_id)}`} className="soft-link" style={{ fontFamily: "var(--font-mono)" }}>{t.trace_id.slice(0, 10)}…</Link></td>
                   <td style={td}>{t.agent_name || "—"}{t.team_name ? ` · ${t.team_name}` : ""}</td>
-                  <td style={{ ...td, fontFamily: "monospace", fontSize: 10 }}>{t.model || "unknown"}</td>
+                  <td style={{ ...td, fontFamily: "var(--font-mono)", fontSize: 10 }}>{t.model || "unknown"}</td>
                   <td style={td}><Status value={t.status} /></td>
                   <td style={td}>{fmtDuration(t.duration_ms)}</td>
                   <td style={td}>{t.total_tokens}</td>
@@ -83,5 +83,5 @@ export function RunPage() {
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "6px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

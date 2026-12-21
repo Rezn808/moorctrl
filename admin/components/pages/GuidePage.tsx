@@ -20,7 +20,7 @@ export function GuidePage() {
         badge={<Badge tone="#60a5fa">{overview.policy_version}</Badge>}
       />
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: 8 }}>
         <Panel title="1 · Two independent authorization layers" subtitle="Human console access and AI capability grants bound each other">
           <div style={{ display: "grid", gap: 8, fontSize: 11.5, color: "var(--text-secondary)", lineHeight: 1.6 }}>
             <div><strong style={{ color: "var(--text-primary)" }}>Console tabs</strong> gate what a person can do: <code>agent:/operations</code>, <code>agent:/policies</code>, <code>agent:/runs</code>, <code>agent:/audit</code>. Super admins implicitly hold every tab. Tabs are re-resolved from the database on every request.</div>
@@ -85,10 +85,10 @@ export function GuidePage() {
       <Panel title="Canonical 11-stage workflow" subtitle="Stages, descriptions and the recorded span stages each one aggregates in traces" right={<Badge tone="#60a5fa">{catalog.stages.length} stages</Badge>}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 8 }}>
           {catalog.stages.map(stage => (
-            <div key={stage.key} style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 9, background: "var(--bg-primary)" }}>
+            <div key={stage.key} className="cell-box">
               <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 4 }}>
                 <strong style={{ fontSize: 12 }}>{stage.label}</strong>
-                <span style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "monospace" }}>{stage.key}</span>
+                <span style={{ fontSize: 10, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>{stage.key}</span>
               </div>
               <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5, marginBottom: 6 }}>{stage.description}</div>
               <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
@@ -108,7 +108,7 @@ export function GuidePage() {
             <tbody>{catalog.ai_permissions.map(perm => (
               <tr key={perm.key} style={{ borderTop: "1px solid var(--border)", verticalAlign: "top" }}>
                 <td style={td}><strong>{perm.label}</strong><div style={{ fontSize: 10, color: "var(--text-muted)", lineHeight: 1.45, maxWidth: 300 }}>{perm.description}</div></td>
-                <td style={{ ...td, fontFamily: "monospace", fontSize: 10 }}>{perm.key}</td>
+                <td style={{ ...td, fontFamily: "var(--font-mono)", fontSize: 10 }}>{perm.key}</td>
                 <td style={td}>{perm.group}</td>
                 <td style={td}><Badge tone={riskTone(perm.risk)}>{perm.risk}</Badge></td>
                 <td style={td}>{perm.external ? <Badge tone="#c084fc">external</Badge> : <span style={{ color: "var(--text-muted)" }}>none</span>}</td>
@@ -122,9 +122,9 @@ export function GuidePage() {
       <Panel title="Runtime tools & memory" subtitle="Built-in tools and the permission each requires" right={<Badge tone="#60a5fa">{runtime.tools.length} tools</Badge>}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 8 }}>
           {runtime.tools.map(tool => (
-            <div key={tool.name} style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 9, background: "var(--bg-primary)" }}>
+            <div key={tool.name} className="cell-box">
               <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 4 }}>
-                <strong style={{ fontSize: 12, fontFamily: "monospace" }}>{tool.name}</strong>
+                <strong style={{ fontSize: 12, fontFamily: "var(--font-mono)" }}>{tool.name}</strong>
                 {tool.required_permissions.length === 0
                   ? <Badge tone="#4ade80">no permission needed</Badge>
                   : tool.required_permissions.map(p => <Badge key={p} tone="#60a5fa">{p}</Badge>)}
@@ -141,5 +141,5 @@ export function GuidePage() {
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "7px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

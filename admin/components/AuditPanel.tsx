@@ -72,10 +72,10 @@ export function AuditPanel() {
                 <tr key={entry.id} style={{ borderTop: "1px solid var(--border)", verticalAlign: "top" }}>
                   <td style={{ ...td, whiteSpace: "nowrap", color: "var(--text-muted)" }}>{fmtDate(entry.created_at)}</td>
                   <td style={td}>{entry.actor_email || "system"}</td>
-                  <td style={td}><span style={{ fontFamily: "monospace", fontSize: 10, color: "var(--accent)" }}>{entry.action}</span></td>
+                  <td style={td}><span style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--accent)" }}>{entry.action}</span></td>
                   <td style={td}>
                     <span style={{ color: "var(--text-secondary)" }}>{entry.target_type || "—"}</span>
-                    {entry.target_id && <div style={{ fontFamily: "monospace", fontSize: 9, color: "var(--text-muted)" }}>{entry.target_id}</div>}
+                    {entry.target_id && <div style={{ fontFamily: "var(--font-mono)", fontSize: 9, color: "var(--text-muted)" }}>{entry.target_id}</div>}
                   </td>
                   <td style={{ ...td, maxWidth: 220 }}>{entry.reason || "—"}</td>
                   <td style={td}>
@@ -103,5 +103,5 @@ export function AuditPanel() {
   );
 }
 
-const th: React.CSSProperties = { padding: "6px 8px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
-const td: React.CSSProperties = { padding: "7px 8px", verticalAlign: "top" };
+const th: React.CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap", fontWeight: 600 };
+const td: React.CSSProperties = { padding: "4px 6px", verticalAlign: "top" };

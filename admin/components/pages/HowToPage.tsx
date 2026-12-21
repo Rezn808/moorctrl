@@ -63,13 +63,13 @@ export function HowToPage() {
         badge={<Badge tone="#60a5fa">{activeAgents.length} active agent{activeAgents.length === 1 ? "" : "s"} · {overview.runtime.providers_count} provider{overview.runtime.providers_count === 1 ? "" : "s"}</Badge>}
       />
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 8 }}>
         {steps.map((step, i) => (
-          <section key={step.title} style={{ border: "1px solid var(--border)", borderRadius: 10, background: "var(--bg-secondary)", padding: 14 }}>
+          <section key={step.title} className="hairline-section">
             <div style={{ display: "flex", gap: 9, alignItems: "center", marginBottom: 7 }}>
               <span style={{
-                width: 24, height: 24, borderRadius: 7, display: "inline-flex", alignItems: "center", justifyContent: "center",
-                background: "rgba(138,180,248,0.14)", color: "var(--accent)", fontSize: 11, fontWeight: 700, flexShrink: 0,
+                width: 20, height: 20, borderRadius: 0, display: "inline-flex", alignItems: "center", justifyContent: "center",
+                border: "1px solid var(--border)", background: "var(--tint-neutral-strong)", color: "var(--accent)", fontFamily: "var(--font-mono)", fontSize: 10, fontWeight: 700, flexShrink: 0,
               }}>{i + 1}</span>
               <strong style={{ fontSize: 13 }}>{step.title}</strong>
             </div>
@@ -91,7 +91,7 @@ export function HowToPage() {
             { label: "Draft for review", prompt: "Write a three-bullet brief about launching a weekly research digest." },
             { label: "Check the time", prompt: "What time is it in Europe/London right now?" },
           ].map(item => (
-            <div key={item.label} style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 10, background: "var(--bg-primary)" }}>
+            <div key={item.label} className="cell-box">
               <div className="kv-label" style={{ marginBottom: 5 }}>{item.label}</div>
               <div style={{ fontSize: 12, color: "var(--text-primary)", lineHeight: 1.5 }}>“{item.prompt}”</div>
               {item.hint && <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 5, lineHeight: 1.5 }}>{item.hint}</div>}

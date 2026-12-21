@@ -27,12 +27,12 @@ const LIMIT_LABELS: Record<string, string> = {
 
 function Row({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
   return (
-    <div style={{ padding: "8px 0", borderBottom: "1px solid var(--border)" }}>
-      <div style={{ display: "flex", gap: 12, alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" }}>
+    <div style={{ padding: "5px 0", borderBottom: "1px solid var(--border)" }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" }}>
         <span style={{ fontSize: 11, color: "var(--text-muted)", minWidth: 180 }}>{label}</span>
-        <span style={{ fontSize: 12, color: "var(--text-primary)", fontFamily: "monospace", wordBreak: "break-word", textAlign: "right" }}>{value}</span>
+        <span style={{ fontSize: 12, color: "var(--text-primary)", fontFamily: "var(--font-mono)", wordBreak: "break-word", textAlign: "right" }}>{value}</span>
       </div>
-      {hint && <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 3, lineHeight: 1.5 }}>{hint}</div>}
+      {hint && <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.45 }}>{hint}</div>}
     </div>
   );
 }
@@ -73,7 +73,7 @@ export function ConfigPage() {
       {error && <div style={{ color: "#fca5a5", fontSize: 12, marginBottom: 10 }}>{error}</div>}
       {loading && !cfg ? <Empty>Loading configuration…</Empty> : cfg && (
         <>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: 8 }}>
             <Panel title="Service & policy" subtitle="Runtime identity and catalog sizes" right={<Badge><Cpu size={11} /> {cfg.service.name}</Badge>}>
               <Row label="Version" value={cfg.service.version} />
               <Row label="Environment" value={cfg.service.app_env} hint="MOORCTL_APP_ENV" />
@@ -116,15 +116,15 @@ export function ConfigPage() {
           <Panel title="Limits" subtitle="Server-side bounds applied to requests and stored definitions" right={<Badge><Gauge size={11} /> enforced server-side</Badge>}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "4px 18px" }}>
               {Object.entries(cfg.limits).map(([key, value]) => (
-                <div key={key} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "7px 0", borderBottom: "1px solid var(--border)", fontSize: 11 }}>
+                <div key={key} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 0", borderBottom: "1px solid var(--border)", fontSize: 11 }}>
                   <span style={{ color: "var(--text-muted)" }} title={key}>{LIMIT_LABELS[key] || key}</span>
-                  <span style={{ fontFamily: "monospace", color: "var(--text-primary)" }}>{value}</span>
+                  <span style={{ fontFamily: "var(--font-mono)", color: "var(--text-primary)" }}>{value}</span>
                 </div>
               ))}
             </div>
           </Panel>
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 10.5, color: "var(--text-muted)" }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 10.5, color: "var(--text-muted)", marginTop: 8 }}>
             <span><Cloud size={11} style={{ verticalAlign: "-1px" }} /> Model providers and fallback are documented in <code>docs/api.md</code>.</span>
             <span><Database size={11} style={{ verticalAlign: "-1px" }} /> Durable queues are managed from Jobs &amp; Events.</span>
             <span><Btn variant="ghost" onClick={() => load(true)} disabled={refreshing}>Reload config</Btn></span>
