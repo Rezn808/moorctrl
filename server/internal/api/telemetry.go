@@ -75,6 +75,9 @@ func (s *Server) handleOperations(w http.ResponseWriter, r *http.Request) {
 		"recent_turns": data.RecentTurns,
 		"cost_note":    "Cost values are list-price estimates for common hosted models. Local or unknown models are estimated at zero.",
 	}
+	if auditCount, err := s.st.CountAuditSince(r.Context(), time.Now().Add(-24*time.Hour)); err == nil {
+		resp["audit_24h"] = auditCount
+	}
 	if agentID != nil {
 		resp["agent_id"] = agentID.String()
 	}
@@ -137,6 +140,22 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, map[string]any{"entries": entries})
+}
+
+// handleListTurns returns the newest conversation turns across agents or for
+// one agent.
+func (s *Server) handleListTurns(w http.ResponseWriter, r *http.Request) {
+	agentID, ok := queryUUID(r, "agent_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "agent_id must be a valid UUID")
+		return
+	}
+	turns, err := s.st.ListTurns(r.Context(), agentID, queryInt(r, "limit", 30, 1, 100))
+	if err != nil {
+		writeCPError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"turns": turns})
 }
 
 // handleListMemories returns durable facts for one agent.

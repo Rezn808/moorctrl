@@ -5,7 +5,7 @@ import {
   adminAPI, ControlPlaneOverview, EnvFallbackInfo, ProviderConnection,
   ProviderConnectionInput, ProviderKind,
 } from "@/lib/api";
-import { Empty, Panel, extractErr } from "@/components/ui";
+import { Empty, Panel, extractErr, fmtDate } from "@/components/ui";
 import {
   Badge, Btn, CheckChip, Field, FormGrid, InlineNote, Notice, Select, TextInput, Toolbar,
 } from "./shared";
@@ -75,6 +75,13 @@ export function ProvidersPanel({ overview, reload, notify }: Props) {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  // Health probes run in the background worker; poll the list so the health
+  // column updates without a manual refresh.
+  useEffect(() => {
+    const id = setInterval(() => { void load(); }, 8000);
+    return () => clearInterval(id);
+  }, [load]);
 
   const envSummary = useMemo(() => {
     if (!envFallback?.configured) return "";
@@ -187,6 +194,21 @@ export function ProvidersPanel({ overview, reload, notify }: Props) {
       closeForm();
     } catch (e: unknown) {
       setFormError(extractErr(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const probeNow = async (p: ProviderConnection) => {
+    setBusy(`${p.id}:probe`); setError(""); setNotice("");
+    try {
+      const r = await adminAPI.probeProvider(p.id);
+      setNotice(r.data.deduplicated
+        ? `A probe for ${p.name} is already queued.`
+        : `Probe queued for ${p.name}. Health updates when the worker finishes.`);
+      await load();
+    } catch (e: unknown) {
+      setError(extractErr(e));
     } finally {
       setBusy("");
     }
@@ -385,7 +407,7 @@ export function ProvidersPanel({ overview, reload, notify }: Props) {
         )}
       </Panel>
 
-      <Panel title="Connections" subtitle="Ordered with the default connection first. API keys are write-only.">
+      <Panel title="Connections" subtitle="Ordered with the default connection first. API keys are write-only. The embedded worker probes each connection (listing models) after changes and periodically; failed runs also schedule a probe.">
         {loading && providers.length === 0 ? <Empty>Loading provider connections…</Empty> : providers.length === 0 ? (
           <Empty>No provider connections yet. Create one above to choose models and providers for agent runs.</Empty>
         ) : (
@@ -393,7 +415,7 @@ export function ProvidersPanel({ overview, reload, notify }: Props) {
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
               <thead>
                 <tr style={{ textAlign: "left", color: "var(--text-muted)" }}>
-                  <th style={th}>Connection</th><th style={th}>Base URL</th><th style={th}>Models</th><th style={th}>API key</th><th style={th}>Actions</th>
+                  <th style={th}>Connection</th><th style={th}>Health</th><th style={th}>Base URL</th><th style={th}>Models</th><th style={th}>API key</th><th style={th}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -408,7 +430,20 @@ export function ProvidersPanel({ overview, reload, notify }: Props) {
                         <Badge tone={p.kind === "anthropic" ? "#c084fc" : "#94a3b8"}>{kindLabel(p.kind)}</Badge>
                       </div>
                     </td>
-                    <td style={{ ...td, maxWidth: 260, wordBreak: "break-all", fontFamily: "monospace", fontSize: 10, color: "var(--text-secondary)" }}>{p.base_url}</td>
+                    <td style={td}>
+                      <Badge tone={p.health_status === "healthy" ? "#4ade80" : p.health_status === "unhealthy" ? "#f87171" : "#94a3b8"}>
+                        {p.health_status}
+                      </Badge>
+                      <div style={{ fontSize: 9.5, color: "var(--text-muted)", marginTop: 3 }}>
+                        {p.last_checked_at ? `checked ${fmtDate(p.last_checked_at)}` : "not probed yet"}
+                      </div>
+                      {p.health_error && (
+                        <div title={p.health_error} style={{ fontSize: 9.5, color: "#fca5a5", marginTop: 3, maxWidth: 190, overflow: "hidden", textOverflow: "ellipsis", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>
+                          {p.health_error}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ ...td, maxWidth: 240, wordBreak: "break-all", fontFamily: "monospace", fontSize: 10, color: "var(--text-secondary)" }}>{p.base_url}</td>
                     <td style={td}>
                       {p.models.length === 0 ? <span style={{ color: "var(--text-muted)" }}>none listed</span> : (
                         <span style={{ display: "inline-flex", flexWrap: "wrap", gap: 4 }}>
@@ -431,6 +466,7 @@ export function ProvidersPanel({ overview, reload, notify }: Props) {
                         {!p.is_default && (
                           <Btn onClick={() => void makeDefault(p)} disabled={!canMutate || busy !== ""} title="Use this connection for runs that do not choose one"><Star size={12} /> Make default</Btn>
                         )}
+                        <Btn onClick={() => void probeNow(p)} disabled={!canMutate || busy !== ""} title="Queue a health probe now"><RefreshCw size={12} /> {busy === `${p.id}:probe` ? "Queueing…" : "Probe"}</Btn>
                         <Btn onClick={() => openEdit(p)} disabled={!canMutate || busy !== ""}><Pencil size={12} /> Edit</Btn>
                         <Btn variant="danger" onClick={() => void remove(p)} disabled={!canMutate || busy !== ""}><Trash2 size={12} /></Btn>
                       </div>

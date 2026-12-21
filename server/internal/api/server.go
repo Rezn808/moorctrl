@@ -100,6 +100,21 @@ func (s *Server) Router() http.Handler {
 	api.HandleFunc("/admin/agent/providers/discover", s.requireMutate(s.handleDiscoverProviderModels)).Methods(http.MethodPost)
 	api.HandleFunc("/admin/agent/providers/{id}", s.requireMutate(s.handleUpdateProvider)).Methods(http.MethodPatch)
 	api.HandleFunc("/admin/agent/providers/{id}", s.requireMutate(s.handleDeleteProvider)).Methods(http.MethodDelete)
+	api.HandleFunc("/admin/agent/providers/{id}/probe", s.requireMutate(s.handleProbeProvider)).Methods(http.MethodPost)
+
+	// Background jobs, domain events and runtime configuration (read-only,
+	// non-secret). Mutations require Agent Operations; reads accept any tab.
+	api.HandleFunc("/admin/agent/jobs",
+		s.requireTabs(s.handleListJobs, access.TabOperations, access.TabPolicies, access.TabRuns, access.TabAudit)).
+		Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/jobs/{id}/retry", s.requireMutate(s.handleRetryJob)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/events",
+		s.requireTabs(s.handleListEvents, access.TabOperations, access.TabPolicies, access.TabRuns, access.TabAudit)).
+		Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/events/{id}/replay", s.requireMutate(s.handleReplayEvent)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/config",
+		s.requireTabs(s.handleGetConfig, access.TabOperations, access.TabPolicies, access.TabRuns, access.TabAudit)).
+		Methods(http.MethodGet)
 
 	// Runtime and telemetry.
 	api.HandleFunc("/admin/agent/run", s.requireMutate(s.handleRunAgent)).Methods(http.MethodPost)
@@ -111,6 +126,8 @@ func (s *Server) Router() http.Handler {
 		s.requireTabs(s.handleGetTrace, access.TabOperations, access.TabRuns)).Methods(http.MethodGet)
 	api.HandleFunc("/admin/agent/memories",
 		s.requireTabs(s.handleListMemories, access.TabOperations, access.TabRuns)).Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/turns",
+		s.requireTabs(s.handleListTurns, access.TabOperations, access.TabRuns)).Methods(http.MethodGet)
 	api.HandleFunc("/admin/agent/audit",
 		s.requireTabs(s.handleListAudit, access.TabOperations, access.TabAudit)).Methods(http.MethodGet)
 

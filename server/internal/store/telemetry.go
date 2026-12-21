@@ -465,3 +465,36 @@ func (s *Store) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error) 
 	}
 	return out, rows.Err()
 }
+
+// ListTurns returns the newest conversation turns (optionally for one agent).
+func (s *Store) ListTurns(ctx context.Context, agentID *uuid.UUID, limit int) ([]TurnView, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	var agentArg any
+	if agentID != nil {
+		agentArg = *agentID
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT tu.id::text, tu.agent_id::text, COALESCE(a.name, ''), tu.session_id, tu.role,
+		tu.content, tu.token_count, tu.created_at
+		FROM agent_turns tu
+		LEFT JOIN agent_definitions a ON a.id = tu.agent_id
+		WHERE ($1::uuid IS NULL OR tu.agent_id = $1)
+		ORDER BY tu.created_at DESC, tu.id DESC LIMIT $2`, agentArg, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TurnView{}
+	for rows.Next() {
+		var tv TurnView
+		if err := rows.Scan(&tv.ID, &tv.AgentID, &tv.AgentName, &tv.SessionID, &tv.Role, &tv.ContentPreview, &tv.TokenCount, &tv.CreatedAt); err != nil {
+			return nil, err
+		}
+		if len(tv.ContentPreview) > 600 {
+			tv.ContentPreview = tv.ContentPreview[:600] + "…"
+		}
+		out = append(out, tv)
+	}
+	return out, rows.Err()
+}

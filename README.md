@@ -2,11 +2,11 @@
 
 **A lightweight, open-source control plane for AI agents.**
 
-moorCtlr gives you one place to define AI agents, skills, AI teams and workflow blocks, grant least-privilege AI permissions, simulate and enforce authorization, run agents through a compact OpenAI-compatible runtime, and inspect traces, memory and an audit trail.
+moorCtlr gives you one place to define AI agents, skills, AI teams and workflow sequences, grant least-privilege AI permissions, simulate and enforce authorization, connect any model provider, run agents through a compact runtime, and watch durable traces, jobs, events, memory and an audit trail from one operational console.
 
-It is a single Go binary, a PostgreSQL database and a Next.js console. No message broker, no vector database, no proprietary services, no gRPC surface and no credentials in the box.
+It is a single Go binary (with an embedded background worker), a PostgreSQL database and a Next.js console. No message broker, no vector database, no proprietary services, no gRPC surface and no credentials in the box.
 
-![moorCtlr runs & telemetry tab](docs/screenshots/overview.png)
+![moorCtlr Command Centre](docs/screenshots/overview.png)
 
 ## Why moorCtlr
 
@@ -17,7 +17,9 @@ It is a single Go binary, a PostgreSQL database and a Next.js console. No messag
 
 ## Features
 
-- **Model providers** — connect any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Google Gemini, vLLM, Ollama, LM Studio, …) or native Anthropic from the console. Presets, write-only API keys encrypted at rest, model discovery, default models, and per-run provider + model selection. Environment variables remain as a fallback.
+- **Operational console** — a persistent, permission-aware sidebar grouping **Command** (Command Centre, Agent Operations, Execution Traces, Jobs & Events), **Intelligence** (Memory Explorer, Tool Registry), **Orchestration** (AI Agents, Skills Registry, AI Teams, Workflows & Sequences), **Execution** (Run Console, Model Providers), **Governance & Insights** (Policies & Permissions, Analytics & Outcomes, Audit & Debug, Configuration) and **Guides** (Framework Guide, How to Use).
+- **Model providers** — connect any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Google Gemini, vLLM, Ollama, LM Studio, …) or native Anthropic from the console. Presets, write-only API keys encrypted at rest, model discovery, default models, and per-run provider + model selection. Background health probes record `healthy` / `unhealthy` per connection. Environment variables remain as a fallback.
+- **Durable jobs, events & embedded worker** — control-plane and runtime actions emit domain events (`provider.created/updated/deleted`, `agent.run.completed/failed`). An in-process worker turns them into durable jobs — such as `provider.probe` health checks — with bounded retries, retry/replay controls, and dead-letter visibility. No broker or cron required.
 - **AI agents** — key, role, instructions, optional model override, autonomy level, explicit AI permissions, attached skills, guardrails (human approval, outbound channel allowlist, daily action cap) and a status lifecycle (`draft → active ⇄ paused → archived`).
 - **Skills registry** — 16 built-in, stage-scoped skills plus custom skills that reference registered runtime tools.
 - **AI teams** — ordered members with roles, stages and handoff rules; orchestration modes (sequential, parallel, router, review); a permission ceiling that can only restrict members; shared guardrails combined by taking the stricter bound.
@@ -25,7 +27,7 @@ It is a single Go binary, a PostgreSQL database and a Next.js console. No messag
 - **Permission simulator** — ask whether an agent or team may use a permission, run a skill or cover a stage, with every check explained. Pure and side-effect free.
 - **Operator access** — super admins and delegated operators with four console tabs (`Agent Operations`, `Policies & Permissions`, `Runs & Telemetry`, `Audit Log`), anti-escalation rules and super-admin-only controls.
 - **Built-in runtime** — OpenAI-compatible tool calling, permission-filtered tools (`current_time`, `calculator`, `recall_memory`, `search_memory`, `store_memory`, `search_web`, `fetch_url`), SSRF-safe web access, conversation memory, durable facts, estimated cost and token usage.
-- **Telemetry & traces** — trace health, 11-stage workflow view for any trace, stage topology, model usage, tool reliability, trace archive, sessions and turns, and a memory explorer.
+- **Telemetry & traces** — Command Centre, a trace archive with filters and deep links, an 11-stage workflow path for any trace with span-level input/output, stage topology, model usage, tool reliability, sessions and turns, and a memory explorer.
 - **Audit trail** — before/after snapshots for every control-plane and operator mutation, with secret-key redaction.
 
 ## Architecture
@@ -33,12 +35,13 @@ It is a single Go binary, a PostgreSQL database and a Next.js console. No messag
 ```
 ┌──────────────────────────┐        JSON over HTTP        ┌──────────────────────────────────────────────┐
 │  admin/ (Next.js 15)     │ ───────────────────────────▶ │  server/ (Go)                                │
-│  Runs & telemetry        │ ◀─────────────────────────── │  api/          auth, routing, handlers       │
-│  Model providers         │                              │  access/       console tabs, anti-escalation │
-│  AI agents · Skills      │                              │  controlplane/ catalog + decision engine     │
-│  AI teams · Workflows    │                              │  agent/        runtime, provider transports  │
-│  Security · Audit log    │                              │  secret/       AES-256-GCM key encryption    │
-└──────────────────────────┘                              │  store/        migrations, traces, memory    │
+│  Command Centre · Traces │ ◀─────────────────────────── │  api/          auth, routing, handlers       │
+│  Jobs & Events           │                              │  access/       console tabs, anti-escalation │
+│  Model providers · Run   │                              │  controlplane/ catalog + decision engine     │
+│  Orchestration editors   │                              │  agent/        runtime, provider transports  │
+│  Governance · Guides     │                              │  worker/       embedded events + jobs queue  │
+└──────────────────────────┘                              │  secret/       AES-256-GCM key encryption    │
+                                                          │  store/        migrations, traces, memory    │
                                                           └───────────┬───────────────────────┬──────────┘
                                                                       │                       │
                                                               ┌───────▼───────┐   ┌───────────▼────────────┐
@@ -65,7 +68,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open **http://localhost:3000** and sign in with the admin credentials from `.env`. The Compose setup sets `MOORCTL_SEED_DEMO=true`, so on first boot you get a starter workspace: **Analyst**, **Writer**, the **Research pod** team and the published **Research brief** workflow.
+Open **http://localhost:3000** and sign in with the admin credentials from `.env`. The console opens on the **Command Centre**. The Compose setup sets `MOORCTL_SEED_DEMO=true`, so on first boot you get a starter workspace: **Analyst**, **Writer**, the **Research pod** team and the published **Research brief** workflow.
 
 - API: http://localhost:8080/api/health
 - Console: http://localhost:3000
@@ -96,24 +99,29 @@ Models are configured in the console under **Model providers** — pick a preset
 
 ## A 60-second tour
 
-1. **Sign in.** The console opens on **Runs & telemetry**.
-2. **Connect a model provider.** Open **Model providers → New connection**, choose a preset (for example vLLM, Ollama, OpenAI, Anthropic or OpenRouter), adjust the base URL, enter an API key (not needed for keyless local servers), click **Fetch models** or add model ids manually, pick a default model and save. The first connection becomes the default; API keys are encrypted at rest and never shown again.
-3. **Run an agent.** Back on **Runs & telemetry**, pick an agent (for example **Analyst**), a provider connection and a model (choose a saved model or type any model id), then try:
-   - `Remember that my preferred currency is EUR.` — the model calls `store_memory`, a trace is recorded and the fact appears under **Memory facts**.
+1. **Sign in.** The console opens on the **Command Centre** — runtime identity, model-provider health, agents/teams/workflows, today's runs and tokens, queue depth, recent traces/jobs/events and an operational/degraded badge.
+2. **Connect a model provider.** Open **Model Providers → New connection** (sidebar: *Execution*), choose a preset (for example vLLM, Ollama, OpenAI, Anthropic or OpenRouter), adjust the base URL, enter an API key (not needed for keyless local servers), click **Fetch models** or add model ids manually, pick a default model and save. The first connection becomes the default; API keys are encrypted at rest and never shown again. The embedded worker queues a `provider.probe` job and records `healthy` (or `unhealthy` with the error) on the connection.
+3. **Run an agent.** Open **Run Console**, pick an agent (for example **Analyst**), a provider connection and a model (choose a saved model or type any model id), then try:
+   - `Remember that my preferred currency is EUR.` — the model calls `store_memory`, a trace is recorded and the fact appears in **Memory Explorer**.
    - `What is my preferred currency?` in the same session — the model calls `recall_memory` and answers `EUR`.
-   The trace health, 11-stage workflow view, topology, model usage, tool reliability and recent turns all update from recorded telemetry.
-4. **Create an agent.** Open **AI agents → New agent**, attach a skill (required permissions are added for you), optionally add it to a workflow as a new block, and create it as a draft. Activate it to run it.
-5. **Compose a team.** Open **AI teams**, pick a permission ceiling and members. Only members with a satisfied skill inside the ceiling can be activated.
-6. **Edit a workflow.** Open **Workflows & blocks**, reorder or add blocks, save a new version, and publish. Blocking issues explain exactly what prevents publishing.
-7. **Simulate a decision.** Open **Security & AI permissions**, pick an agent or team plus a skill/permission/stage/channel, and evaluate. Every check is listed.
-8. **Delegate safely.** As a super admin, create an operator under **Operators** with only the tabs they need, then sign in as them to see read-only behavior and bounded AI permission grants.
-9. **Review the trail.** Every mutation — including provider connection changes, without keys — shows up under **Audit log** with before/after snapshots.
+   Each run emits an `agent.run.completed` event, updates **Analytics & Outcomes** and appears under **Execution Traces** with its 11-stage workflow path.
+4. **Watch the queues.** **Jobs & Events** lists durable jobs and events with attempts, errors, payload/result detail, **Retry** for failed/dead jobs, **Replay** for events and a **Probe providers** action.
+5. **Create an agent.** Open **AI Agents** (sidebar: *Orchestration*) → **New agent**, attach a skill (required permissions are added for you), optionally add it to a workflow as a new block, and create it as a draft. Activate it to run it.
+6. **Compose a team.** Open **AI Teams**, pick a permission ceiling and members. Only members with a satisfied skill inside the ceiling can be activated.
+7. **Edit a workflow sequence.** Open **Workflows & Sequences**, reorder or add blocks, save a new version, and publish. Blocking issues explain exactly what prevents publishing.
+8. **Simulate a decision.** Open **Policies & Permissions**, pick an agent or team plus a skill/permission/stage/channel, and evaluate. Every check is listed.
+9. **Delegate safely.** As a super admin, create an operator under **Policies & Permissions → Operators** with only the tabs they need, then sign in as them to see read-only behavior and bounded AI permission grants.
+10. **Review the trail and configuration.** Every mutation — including provider connection changes, without keys — shows up under **Audit & Debug** with before/after snapshots. **Configuration** shows the non-secret runtime settings, key-encryption source, limits and worker intervals. **Framework Guide** and **How to Use** explain the model and walk through common tasks.
 
-![moorCtlr model providers tab](docs/screenshots/providers.png)
+![moorCtlr Command Centre](docs/screenshots/overview.png)
 
-![moorCtlr security & AI permissions tab](docs/screenshots/security.png)
+![moorCtlr Model Providers](docs/screenshots/providers.png)
 
-![moorCtlr workflows composer](docs/screenshots/workflows.png)
+![moorCtlr Jobs & Events](docs/screenshots/jobs-events.png)
+
+![moorCtlr Policies & Permissions](docs/screenshots/security.png)
+
+![moorCtlr Workflows & Sequences](docs/screenshots/workflows.png)
 
 ## How authorization works
 
@@ -177,6 +185,9 @@ All server settings use the `MOORCTL_` prefix. See [.env.example](.env.example) 
 | `MOORCTL_LLM_MODEL` | `gpt-4o-mini` | Environment fallback default model. |
 | `MOORCTL_LLM_TIMEOUT_SECONDS` | `60` | Provider request timeout. |
 | `MOORCTL_MAX_AGENT_ITERATIONS` | `6` | Reasoning/tool-call loop bound (1–20). |
+| `MOORCTL_WORKER_ENABLED` | `true` | Run the embedded background worker (events → jobs, provider health probes) inside the API process. |
+| `MOORCTL_WORKER_INTERVAL_SECONDS` | `5` | How often the worker claims due events and jobs. |
+| `MOORCTL_PROVIDER_PROBE_INTERVAL_SECONDS` | `900` | How often provider connections are re-probed for health (on start, on change, on failed runs and on this sweep). |
 
 Admin console build setting (inlined at build time):
 
@@ -192,9 +203,11 @@ The console is a pure client of the JSON API under `/api`. Highlights:
 - `GET /api/admin/agent/control-plane` — full read model (catalog, agents, skills, teams, workflows, operator authority, security totals)
 - `POST|PATCH /api/admin/agent/control-plane/agents…`, `…/skills…`, `…/teams…`, `…/workflows…`
 - `POST /api/admin/agent/control-plane/authorize` — permission simulator
-- `GET|POST /api/admin/agent/providers`, `PATCH|DELETE …/providers/{id}`, `POST …/providers/discover` — model provider connections (API keys are write-only)
+- `GET|POST /api/admin/agent/providers`, `PATCH|DELETE …/providers/{id}`, `POST …/providers/discover`, `POST …/providers/{id}/probe` — model provider connections (API keys are write-only) and health probes
+- `GET /api/admin/agent/jobs`, `POST …/jobs/{id}/retry`, `GET /api/admin/agent/events`, `POST …/events/{id}/replay` — durable jobs and events
+- `GET /api/admin/agent/config` — non-secret runtime configuration
 - `POST /api/admin/agent/run` — execute an agent through the runtime with a selected provider connection and model
-- `GET /api/admin/agent/operations`, `/traces`, `/traces/{id}`, `/memories`, `/audit`
+- `GET /api/admin/agent/operations`, `/traces`, `/traces/{id}`, `/memories`, `/turns`, `/audit`
 - `GET|POST|PATCH|DELETE /api/admin/operators…` — super-admin operator management
 
 Full reference with request/response shapes and error codes: [docs/api.md](docs/api.md).
@@ -214,13 +227,16 @@ moorCtlr/
 │   │   ├── config/             environment configuration
 │   │   ├── controlplane/       pure catalog + evaluation engine
 │   │   ├── secret/             AES-256-GCM encryption for provider API keys
-│   │   └── store/              PostgreSQL persistence + embedded migrations
+│   │   ├── store/              PostgreSQL persistence, embedded migrations, jobs/events queues
+│   │   └── worker/             embedded worker: events → jobs, provider health probes
 │   ├── Dockerfile
 │   └── go.mod
 ├── admin/                      Next.js 15 console (App Router, React 19, TS)
-│   ├── app/                    layout, page, theme, icon
-│   ├── components/             Console, TelemetryPanel, AuditPanel, control-plane panels (incl. ProvidersPanel)
-│   ├── contexts/AuthContext.tsx
+│   ├── app/                    App Router pages (/, /operations, /traces, /jobs, /memory, /tools,
+│   │                           /run, /providers, /policies, /analytics, /audit, /config, /guide, /how-to-use)
+│   ├── components/             AppFrame + Sidebar shell, page components (pages/), RunConsole, trace-view,
+│   │                           AuditPanel, control-plane panels (incl. ProvidersPanel)
+│   ├── contexts/               AuthContext, ConsoleContext
 │   ├── lib/api.ts              typed API client
 │   └── Dockerfile
 ├── docs/                       architecture, security model, API reference, screenshots
@@ -241,7 +257,7 @@ make build                # server binary + admin bundle
 make up                   # docker compose up --build
 ```
 
-The integration test (`server/internal/api/integration_test.go`) resets the tables in `MOORCTL_TEST_DATABASE_URL` (the database name must contain `test`), runs migrations, seeds the demo workspace, boots the API with a scripted fake OpenAI-compatible provider, and exercises agents, skills, teams, workflows, publish checks, runtime runs, team-scoped tool filtering, delegated operators, super-admin rails, telemetry, traces, memory and audit.
+The integration tests (`server/internal/api/integration_test.go`, `jobs_integration_test.go`) reset the tables in `MOORCTL_TEST_DATABASE_URL` (the database name must contain `test`), run migrations, seed the demo workspace, boot the API with a scripted fake OpenAI-compatible provider, and exercise agents, skills, teams, workflows, publish checks, runtime runs, team-scoped tool filtering, delegated operators, super-admin rails, telemetry, traces, memory, audit, provider health probes, the embedded worker, jobs retry, event replay and the configuration endpoint.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and the migration/catalog rules.
 

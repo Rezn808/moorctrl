@@ -408,6 +408,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	for iter := 1; iter <= maxIter; iter++ {
 		if err := ctx.Err(); err != nil {
 			trace.Finish(ctx, map[string]any{"iterations": iterations}, err)
+			r.emitRunEvent(ctx, store.TopicRunFailed, traceID, agentRecord, rp, model, providerKind, iterations, "cancelled", err.Error())
 			return nil, err
 		}
 		iterations = iter
@@ -424,6 +425,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			modelSpan.End(ctx, map[string]any{"error": "model call failed"}, callErr)
 			trace.Finish(ctx, map[string]any{"iterations": iterations, "tool_calls": len(result.ToolCalls)}, callErr)
 			log.Printf("[agent] model call failed (trace %s): %v", traceID, callErr)
+			r.emitRunEvent(ctx, store.TopicRunFailed, traceID, agentRecord, rp, model, providerKind, iterations, "model_call", callErr.Error())
 			return nil, fmt.Errorf("%w: %v", ErrUpstream, callErr)
 		}
 		modelName := strings.TrimSpace(resp.Model)
@@ -498,6 +500,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 
 	if finalText == "" {
 		trace.Finish(ctx, map[string]any{"iterations": iterations, "tool_calls": len(result.ToolCalls)}, ErrNoFinalResponse)
+		r.emitRunEvent(ctx, store.TopicRunFailed, traceID, agentRecord, rp, model, providerKind, iterations, "max_iterations", ErrNoFinalResponse.Error())
 		return nil, ErrNoFinalResponse
 	}
 
@@ -515,7 +518,28 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		"response": finalText, "iterations": iterations,
 		"tool_calls": len(result.ToolCalls), "tokens_in": totalIn, "tokens_out": totalOut,
 	}, nil)
+	_ = r.st.AppendEvent(ctx, store.TopicRunCompleted, map[string]any{
+		"trace_id": traceID, "agent_id": agentRecord.ID, "agent_key": agentRecord.Key, "agent_name": agentRecord.Name,
+		"team_id": teamIDStr, "connection_id": rp.connectionID, "connection_name": rp.connectionName,
+		"provider": providerKind, "model": result.Model, "iterations": iterations,
+		"tool_calls": len(result.ToolCalls), "usage": map[string]int{"input": totalIn, "output": totalOut},
+		"cost_usd": totalCost, "duration_ms": result.DurationMS,
+	})
 	return result, nil
+}
+
+// emitRunEvent records a failed (or cancelled) run as a domain event. Failures
+// to record the event are ignored so the original run error is preserved.
+func (r *Runner) emitRunEvent(ctx context.Context, topic, traceID string, agentRecord store.CPAgent, rp *resolvedProvider, model, providerKind string, iterations int, stage, errText string) {
+	if len(errText) > 500 {
+		errText = errText[:500]
+	}
+	_ = r.st.AppendEvent(ctx, topic, map[string]any{
+		"trace_id": traceID, "agent_id": agentRecord.ID, "agent_key": agentRecord.Key, "agent_name": agentRecord.Name,
+		"connection_id": rp.connectionID, "connection_name": rp.connectionName,
+		"provider": providerKind, "model": model, "iterations": iterations,
+		"stage": stage, "error": errText,
+	})
 }
 
 // authorizationNote mirrors the pure decision note for early target errors.

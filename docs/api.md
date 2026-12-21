@@ -269,6 +269,9 @@ Connection object (`Provider`):
   "models": ["qwen2.5-14b-instruct", "llama-3.1-8b-instruct"],
   "default_model": "qwen2.5-14b-instruct",
   "is_default": true,
+  "health_status": "healthy",            // "unknown" | "healthy" | "unhealthy"
+  "health_error": "",                    // bounded error text when unhealthy
+  "last_checked_at": "2026-01-01T00:00:00Z",   // null until first probe
   "created_at": "…", "updated_at": "…"
 }
 ```
@@ -336,6 +339,19 @@ Asks a provider for its model ids (`GET {base_url}/models` for OpenAI-compatible
 - When `provider_id` is supplied, omitted `kind`/`base_url` fall back to the stored connection and an omitted `api_key` reuses the stored (decrypted) key only if the requested `kind` and `base_url` still match the stored connection; for a different endpoint, enter the key explicitly so a saved secret is never sent to another host.
 - Returns `{"models": ["…"]}`. Provider errors (bad key, unreachable host, unsupported endpoint) return `502` with an explanatory error.
 
+### `POST /api/admin/agent/providers/{id}/probe`
+
+Queues a `provider.probe` health-probe job for the connection and returns `202 Accepted`:
+
+```json
+{ "job": { "id": "uuid", "kind": "provider.probe", "status": "queued", "attempts": 0, "max_attempts": 3, "…": "…" }, "deduplicated": false }
+```
+
+- Requires `agent:/operations`; audited as `provider.probe`.
+- If a probe for this connection is already queued, running or waiting to retry, the existing job is returned with `"deduplicated": true` and no new job is created.
+- The embedded worker performs the probe (`GET {base_url}/models` or `/v1/models` with the stored key) and writes `health_status`, `health_error` and `last_checked_at` back to the connection. A success or HTTP 404/405/501 marks it `healthy`; any other error marks it `unhealthy` with the error recorded.
+- Probe jobs are also enqueued automatically by provider `created`/`updated` events, `agent.run.failed` events, the periodic sweep (`MOORCTL_PROVIDER_PROBE_INTERVAL_SECONDS`) and on worker start.
+
 ## Runtime
 
 ### `POST /api/admin/agent/run`
@@ -391,6 +407,8 @@ Error responses:
 | `422` | The agent reached the maximum number of reasoning steps without a final answer. |
 | `408` | The run was cancelled or timed out. |
 
+Every finished run emits a durable event: `agent.run.completed` (payload includes `{"usage":{"input":N,"output":M}}`) or `agent.run.failed` (payload includes `stage`, `error` and `connection_id` when resolved). Prompt and response text are never included in event payloads.
+
 
 ## Telemetry, traces, memory and audit
 
@@ -410,6 +428,7 @@ Requires `agent:/operations` or `agent:/runs`. `hours` ∈ 1–720 (default 24).
   "tools": [{ "tool_name": "store_memory", "calls": 1, "failed": 0, "avg_duration_ms": 2 }],
   "sessions": { "sessions": 1, "turns": 4, "tokens": 24, "last_turn_at": "…" },
   "recent_turns": [{ "id": "…", "agent_id": "…", "agent_name": "Analyst", "session_id": "console", "role": "user", "content_preview": "…", "token_count": 0, "created_at": "…" }],
+  "audit_24h": 3,
   "cost_note": "Cost values are list-price estimates for common hosted models. Local or unknown models are estimated at zero."
 }
 ```
@@ -426,9 +445,81 @@ Returns `{"trace": TraceDetail, "spans": [TraceSpan]}`. `TraceDetail` adds `inpu
 
 Returns `{"facts": [{ "id", "agent_id", "key", "content", "created_at", "updated_at" }]}`. `q` performs a keyword search (max 200 characters).
 
+### `GET /api/admin/agent/turns?agent_id=<uuid>&limit=30`
+
+Requires `agent:/operations` or `agent:/runs`. Returns `{"turns": [{ "id", "agent_id", "agent_name", "session_id", "role", "content_preview", "token_count", "created_at" }]}` newest first (`limit` 1–100). Omit `agent_id` for all agents.
+
 ### `GET /api/admin/agent/audit?limit=50`
 
 Requires `agent:/operations` or `agent:/audit`. Returns `{"entries": [{ "id", "actor_user_id", "actor_email", "action", "target_type", "target_id", "before", "after", "reason", "created_at" }]}` newest first (limit 1–200).
+
+## Jobs, events and configuration
+
+Reads accept any console tab; mutations require `agent:/operations`.
+
+### `GET /api/admin/agent/jobs?status=&kind=&limit=30`
+
+Returns durable background jobs newest first along with `counts` per status:
+
+```jsonc
+{
+  "jobs": [{
+    "id": "uuid", "kind": "provider.probe", "status": "succeeded",  // queued | running | succeeded | failed | dead
+    "payload": { "provider_id": "uuid" }, "result": { "models": 3, "status": "healthy" },
+    "error": "", "attempts": 1, "max_attempts": 3,
+    "run_at": "…", "started_at": "…", "finished_at": "…", "created_at": "…", "updated_at": "…"
+  }],
+  "counts": { "queued": 0, "running": 0, "succeeded": 4, "failed": 0, "dead": 0 }
+}
+```
+
+`status` ∈ `queued | running | succeeded | failed | dead`; `limit` ∈ 1–100. Invalid filters return `400`.
+
+### `POST /api/admin/agent/jobs/{id}/retry`
+
+Resets a `failed` or `dead` job to `queued` (clears the error, keeps attempt history bounded) so the worker runs it again. Returns `{"job": Job}`. Returns `404` if missing and `409` if the job is not in a retryable state. Audited as `job.retry`.
+
+### `GET /api/admin/agent/events?status=&topic=&limit=30`
+
+Returns durable domain events newest first plus `counts` per status. `status` ∈ `pending | processing | processed | failed | dead`; `topic` is an exact match such as `provider.updated` or `agent.run.failed`.
+
+```jsonc
+{
+  "events": [{
+    "id": "uuid", "topic": "agent.run.completed", "status": "processed",
+    "payload": { "agent_id": "…", "trace_id": "…", "status": "succeeded", "usage": { "input": 920, "output": 66 } },
+    "attempts": 1, "max_attempts": 5, "error": "",
+    "available_at": "…", "processed_at": "…", "created_at": "…", "updated_at": "…"
+  }],
+  "counts": { "pending": 0, "processing": 0, "processed": 12, "failed": 0, "dead": 0 }
+}
+```
+
+Topics currently emitted: `provider.created`, `provider.updated`, `provider.deleted`, `agent.run.completed`, `agent.run.failed`. Payloads pass through the secret-key redactor before storage.
+
+### `POST /api/admin/agent/events/{id}/replay`
+
+Queues a `processed`, `failed` or `dead` event for processing again by the worker (handlers are idempotent — for example a provider event re-ensures a probe job). Returns `{"event": Event}`. Returns `404` if missing and `409` if the event is `pending` or `processing`. Audited as `event.replay`.
+
+### `GET /api/admin/agent/config`
+
+Non-secret runtime configuration used by the Configuration page. Requires any console tab.
+
+```jsonc
+{
+  "service": { "name": "moorctl", "version": "0.1.0", "app_env": "development", "uptime_seconds": 123 },
+  "policy_version": "moorctl-policy-v1",
+  "runtime": { /* same runtime identity as control-plane.runtime */ },
+  "model_fallback": {
+    "kind": "openai-compatible", "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini",
+    "has_api_key": true, "configured": true, "timeout_seconds": 60, "max_agent_iterations": 6
+  },
+  "secret_encryption": { "algorithm": "AES-256-GCM", "key_source": "dedicated" },  // dedicated | jwt-secret-fallback | local-generated
+  "worker": { "enabled": true, "interval_seconds": 5, "provider_probe_interval_seconds": 900 },
+  "limits": { "max_workflow_blocks": 64, "max_team_members": 24, "max_actions_per_day": 1000, "max_instructions_len": 16000, "max_provider_models": 100, "max_prompt_chars": 8000, "max_agent_iterations": 6 },
+  "catalogs": { "stages": 11, "ai_permissions": 11, "builtin_skills": 16, "tools": 7, "console_tabs": 4, "provider_connections": 1 }
+}
+```
 
 ## Operators (super admin only)
 
@@ -493,6 +584,13 @@ curl -s -X POST $API/admin/agent/run -H "Authorization: Bearer $TOKEN" \
     \"agent_id\": \"<agent-uuid>\", \"connection_id\": \"$PROVIDER_ID\",
     \"model\": \"qwen2.5-14b-instruct\", \"prompt\": \"Say hello\"
   }" | jq '{response, model, provider, connection_name}'
+
+# Queue a provider health probe and watch the worker process events and jobs
+curl -s -X POST $API/admin/agent/providers/$PROVIDER_ID/probe -H "Authorization: Bearer $TOKEN" | jq '{id: .job.id, deduplicated}'
+sleep 6
+curl -s "$API/admin/agent/jobs?limit=5" -H "Authorization: Bearer $TOKEN" | jq '.counts'
+curl -s "$API/admin/agent/events?limit=5" -H "Authorization: Bearer $TOKEN" | jq '.events[] | {topic, status}'
+curl -s "$API/admin/agent/providers" -H "Authorization: Bearer $TOKEN" | jq '.providers[] | {name, health_status, last_checked_at}'
 
 # Create a draft agent
 curl -s -X POST $API/admin/agent/control-plane/agents -H "Authorization: Bearer $TOKEN" \

@@ -30,6 +30,9 @@ type Config struct {
 	// or, in ephemeral development mode, to a generated key persisted in
 	// agent_meta. Production deployments should set a dedicated value.
 	SecretKey string
+	// SecretKeySource is resolved at startup: "dedicated" (MOORCTL_SECRET_KEY),
+	// "jwt-secret-fallback" or "local-generated". Never holds key material.
+	SecretKeySource string
 
 	// AdminEmail and AdminPassword are only used to bootstrap the first
 	// super-admin account when the admin_users table is empty.
@@ -45,6 +48,11 @@ type Config struct {
 	LLMModel           string
 	LLMTimeout         time.Duration
 	MaxAgentIterations int
+
+	// Embedded background worker (events + jobs).
+	WorkerEnabled                bool
+	WorkerIntervalSeconds        int
+	ProviderProbeIntervalSeconds int
 }
 
 // Load reads configuration from environment variables prefixed with MOORCTL_.
@@ -65,6 +73,10 @@ func Load() (*Config, error) {
 		LLMModel:           env("MOORCTL_LLM_MODEL", "gpt-4o-mini"),
 		LLMTimeout:         time.Duration(envInt("MOORCTL_LLM_TIMEOUT_SECONDS", 60)) * time.Second,
 		MaxAgentIterations: envInt("MOORCTL_MAX_AGENT_ITERATIONS", 6),
+
+		WorkerEnabled:                envBool("MOORCTL_WORKER_ENABLED", true),
+		WorkerIntervalSeconds:        envInt("MOORCTL_WORKER_INTERVAL_SECONDS", 5),
+		ProviderProbeIntervalSeconds: envInt("MOORCTL_PROVIDER_PROBE_INTERVAL_SECONDS", 900),
 	}
 	if cfg.TokenTTL <= 0 {
 		cfg.TokenTTL = 12 * time.Hour
@@ -74,6 +86,12 @@ func Load() (*Config, error) {
 	}
 	if cfg.MaxAgentIterations <= 0 || cfg.MaxAgentIterations > 20 {
 		cfg.MaxAgentIterations = 6
+	}
+	if cfg.WorkerIntervalSeconds <= 0 {
+		cfg.WorkerIntervalSeconds = 5
+	}
+	if cfg.ProviderProbeIntervalSeconds <= 0 {
+		cfg.ProviderProbeIntervalSeconds = 900
 	}
 	if cfg.JWTSecret == "" {
 		if cfg.AppEnv == "production" {

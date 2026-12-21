@@ -14,7 +14,8 @@ moorCtlr/
 │       ├── agent/          multi-provider tool-calling runtime (OpenAI-compatible + Anthropic)
 │       │   └── tools/      permissioned built-in tools + SSRF-safe web access
 │       ├── secret/         AES-256-GCM encryption for provider API keys
-│       ├── store/          PostgreSQL persistence, migrations, traces, telemetry
+│       ├── store/          PostgreSQL persistence, migrations, traces, telemetry, jobs/events
+│       ├── worker/         embedded queue worker: events → jobs, provider health probes
 │       └── api/            HTTP handlers, middleware, authorization checks
 ├── admin/                  Next.js 15 console (React 19, TypeScript)
 ├── docker-compose.yml      PostgreSQL + server + admin
@@ -29,7 +30,8 @@ Data flows in one direction: the admin console talks JSON over HTTP to the Go se
 - **`internal/access`** models human access as four console tabs: `agent:/operations`, `agent:/policies`, `agent:/runs`, `agent:/audit`. Super admins implicitly hold all tabs. It also decides whether an operator may grant a given AI permission.
 - **`internal/store`** owns the PostgreSQL schema (embedded SQL migrations applied on start), control-plane read/write queries, operator accounts, the audit log, traces/spans/model calls and memory (conversation turns + durable facts).
 - **`internal/agent`** is the compact runtime: provider transports for any OpenAI-compatible endpoint (`/chat/completions` with function calling) and for the native Anthropic Messages API (`/v1/messages` with `tool_use` / `tool_result` blocks), a system-prompt builder, a bounded tool-calling loop, model discovery, cost estimation and trace instrumentation. `internal/agent/tools` is the tool registry; each tool declares the AI permissions it requires.
-- **`internal/secret`** is a small AES-256-GCM box used to encrypt provider API keys at rest. Keys are decrypted only in memory when a run or model discovery needs them.
+- **`internal/secret`** is a small AES-256-GCM box used to encrypt provider API keys at rest. Keys are decrypted only in memory when a run, model discovery or a provider probe needs them.
+- **`internal/worker`** is the embedded background worker started in the API process (unless `MOORCTL_WORKER_ENABLED=false`). It drains durable events and jobs, turns provider changes and failed runs into `provider.probe` jobs, probes each connection's models endpoint and writes `health_status` / `health_error` / `last_checked_at` back to the connection. It uses `FOR UPDATE SKIP LOCKED`, so running several API instances is safe. See [Background worker](#background-worker-events--jobs--provider-health).
 - **`internal/api`** exposes the JSON API. Middleware order (outermost first): panic recovery → CORS → request logging → router. Protected routes additionally run `middlewareAuth`, which validates the JWT and loads the operator's *current* effective access from the database on every request.
 
 ## Data model
@@ -47,7 +49,9 @@ Data flows in one direction: the admin console talks JSON over HTTP to the Go se
 | `agent_model_calls` | One row per provider call with provider/model, token usage, cost estimate, duration, status. |
 | `agent_turns` | Conversation turns scoped to an agent and session id. |
 | `agent_memories` | Durable facts scoped to an agent, unique by normalized key. |
-| `agent_provider_connections` | Model provider connections: name, kind (`openai-compatible` or `anthropic`), base URL, encrypted API key + masked hint, model list, default model and default flag. |
+| `agent_provider_connections` | Model provider connections: name, kind (`openai-compatible` or `anthropic`), base URL, encrypted API key + masked hint, model list, default model, default flag and health (`health_status`, `health_error`, `last_checked_at`). |
+| `agent_jobs` | Durable background jobs: kind (`provider.probe`), status (`queued`, `running`, `succeeded`, `failed`, `dead`), payload, result, error, attempts, next run time. |
+| `agent_events` | Durable domain events: topic (`provider.created`, `provider.updated`, `provider.deleted`, `agent.run.completed`, `agent.run.failed`), status (`pending`, `processing`, `processed`, `failed`, `dead`), payload, attempts, availability time. |
 | `agent_meta` | Internal bookkeeping (demo seed marker, local fallback encryption key in ephemeral development mode). |
 
 Migrations live in `server/internal/store/migrations/` and are applied in filename order inside individual transactions. Applied versions are recorded in `schema_migrations`.
@@ -97,7 +101,7 @@ For external actions, `approval_required` is true when either the agent or team 
    - Each provider call creates a `model_call` span and a model-call row with token usage and estimated cost.
    - If the model returns tool calls, the assistant message is appended and each call runs under its own span (stage `tool`, `retrieval` or `learning`). A tool that was not offered is refused even if the model asks for it. Tool panics are recovered; errors are returned to the model as `Error: …` text.
    - When the model returns a final message without tool calls, the loop ends.
-8. **Completion** — the assistant turn is stored, the trace is finished with totals and output, and the result is returned with the trace id, connection/provider/model, response, tool calls, tokens, cost estimate and duration.
+8. **Completion** — the assistant turn is stored, the trace is finished with totals and output, an `agent.run.completed` event is recorded (usage only, no prompt text) and the result is returned with the trace id, connection/provider/model, response, tool calls, tokens, cost estimate and duration. Cancelled runs, provider failures, exhausted iteration limits and unexpected panics finish the trace as failed, emit `agent.run.failed` (stage, error, connection id) and are also returned as errors.
 
 ### Provider transports
 
@@ -124,6 +128,17 @@ The telemetry view never infers work that was not recorded. It maps recorded spa
 
 The built-in runtime only executes safe, read-only or memory tools. Skills with external side effects (`message.send`, `content.publish`, `workflow.execute`) are governance definitions: moorCtlr stores, evaluates and simulates them, but it does not send messages or publish content itself. Connect your own executor and emit spans with the reserved stage names to show those steps in the workflow view.
 
+## Background worker: events → jobs → provider health
+
+moorCtlr keeps its queues in PostgreSQL and processes them in-process — no broker, cron or sidecar.
+
+1. **Events** are recorded before side effects. Provider create/update/delete append `provider.created`, `provider.updated` and `provider.deleted`; runtime runs append `agent.run.completed` or `agent.run.failed` (payloads carry usage numbers under `usage`, never prompt or response text).
+2. **Processing.** Every `MOORCTL_WORKER_INTERVAL_SECONDS` (default 5s) the worker claims due events (`FOR UPDATE SKIP LOCKED`), handles them, marks them `processed`, or schedules a retry with backoff (`failed` → `dead` after `max_attempts`). Provider lifecycle events and `agent.run.failed` enqueue a deduplicated `provider.probe` job for the affected connection.
+3. **Jobs.** Workers claim due jobs, run the handler, and store `result` or `error`. Failed jobs retry with backoff before becoming `dead`. Operators can **Retry** failed/dead jobs and **Replay** processed/failed/dead events from **Jobs & Events** (both require Agent Operations and are audited as `job.retry` / `event.replay`).
+4. **Provider probes.** `provider.probe` calls the connection's models endpoint with the stored (decrypted) key and a short timeout. A successful list — or an HTTP 404/405/501 (endpoint has no model list, but the host answered) — marks the connection `healthy`. Other statuses, auth errors, timeouts and unreachable hosts mark it `unhealthy` with the error recorded on the connection. The worker also sweeps every `MOORCTL_PROVIDER_PROBE_INTERVAL_SECONDS` (default 900s) and at startup for connections whose health is missing or stale.
+
+Health is stored on the connection and exposed in the Model Providers table, the Command Centre, `/api/admin/agent/providers`, and `/api/admin/agent/config` (worker settings). `GET /api/admin/agent/operations` includes `audit_24h` for dashboards.
+
 ## Workflow publish checks
 
 `BuildWorkflowIssues` produces blocking errors and warnings:
@@ -143,12 +158,28 @@ Publishing fails with HTTP 409 and the list of blocking issues. Editing a publis
 
 ## Admin console
 
-The Next.js app is a single console page (`/`) with eight tabs driven by the operator's console tabs:
+The Next.js 15 App Router app is a multi-page console. A persistent root layout (`AppFrame` + `Sidebar` + `ConsoleContext`) handles authentication, loads the control-plane read model once and renders the grouped sidebar. Every page is a thin route under `admin/app/` backed by a component in `admin/components/pages/`:
 
-- **Runs & telemetry** — run console (agent, provider connection, model input with suggestions, team context, session), trace health, workflow stage view for a selected trace, topology, model/tool telemetry, trace archive, sessions/turns, memory explorer and the runtime tool list.
-- **Model providers** — provider connection manager with presets (OpenAI, Anthropic, Gemini, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Ollama, vLLM, LM Studio, custom), base URL, write-only API key field, model discovery, manual model chips, default model, default connection, and environment fallback status.
-- **AI agents**, **Skills**, **AI teams**, **Workflows & blocks** — the control plane editors with live evaluation and publish checks.
-- **Security & AI permissions** — operator authority, permission simulator, AI permission catalog, security rules and (for super admins) operator management.
-- **Audit log** — filterable audit trail with before/after snapshots.
+| Sidebar group | Pages |
+| --- | --- |
+| **Command** | Command Centre (`/`), Agent Operations (`/operations`), Execution Traces (`/traces`), Jobs & Events (`/jobs`) |
+| **Intelligence** | Memory Explorer (`/memory`), Tool Registry (`/tools`) |
+| **Orchestration** | AI Agents (`/operations?tab=agents`), Skills Registry (`?tab=skills`), AI Teams (`?tab=teams`), Workflows & Sequences (`?tab=workflows`) |
+| **Execution** | Run Console (`/run`), Model Providers (`/providers`) |
+| **Governance & Insights** | Policies & Permissions (`/policies`), Analytics & Outcomes (`/analytics`), Audit & Debug (`/audit`), Configuration (`/config`) |
+| **Guides** | Framework Guide (`/guide`), How to Use (`/how-to-use`) |
+
+Sidebar items are filtered by the operator's console tabs (for example, Jobs & Events and Execution Traces need Agent Operations or Runs & Telemetry; Configuration accepts any tab). What each page shows:
+
+- **Command Centre** — an operational/degraded badge computed from failed 24h traces, dead jobs/events and unhealthy providers; quick actions; runtime identity strip; priority workspace cards for orchestration and model providers; rolling 24h counters; operational state; an agent-runtime evidence table; recent traces, jobs and events.
+- **Agent Operations** — tabbed control plane: AI Agents, Skills, AI Teams and Workflows & Sequences with live evaluation and publish checks (legacy `?tab=security` redirects to `/policies`).
+- **Execution Traces** — filterable trace archive, deep-linkable `?trace=<id>`, 11-stage workflow path for the selected trace, per-stage span detail with input/output, full span table and trace input/output JSON.
+- **Jobs & Events** — job and event status counters, job table with payload/result, **Retry**, event table with **Replay**, and a **Probe providers** action; auto-refreshes every 5 seconds.
+- **Memory Explorer** — durable facts per agent with keyword search, plus conversation turns across agents / for one agent.
+- **Tool Registry** — built-in runtime tools, required permissions, which agents receive each tool, and a permission → tool → agent matrix.
+- **Run Console** — invoke an active agent with a chosen provider connection, model, optional team context and session; recent runs list with trace links.
+- **Model Providers** — connection manager with presets (OpenAI, Anthropic, Gemini, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Ollama, vLLM, LM Studio, custom), base URL, write-only API key, model discovery, manual model chips, default model, default connection, health status with **Probe**, and environment fallback status.
+- **Policies & Permissions**, **Analytics & Outcomes**, **Audit & Debug**, **Configuration** — simulator + catalog + operators; trace health, model usage, tool reliability, sessions and stage topology; runtime debug info + audit trail; read-only non-secret configuration (fallback, encryption key source, worker settings, limits).
+- **Framework Guide** and **How to Use** — a reference for the authorization model, provider protocols, lifecycle, signals → sequences → execution, plus a step-by-step walkthrough with links.
 
 The console is a pure client of the JSON API; it never receives database credentials or model-provider keys.

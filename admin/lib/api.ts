@@ -148,6 +148,8 @@ export interface RuntimeIdentity {
 // write-only: responses only expose has_api_key and a masked hint.
 export type ProviderKind = "openai-compatible" | "anthropic";
 
+export type ProviderHealth = "unknown" | "healthy" | "unhealthy";
+
 export interface ProviderConnection {
   id: string;
   name: string;
@@ -158,6 +160,9 @@ export interface ProviderConnection {
   models: string[];
   default_model: string;
   is_default: boolean;
+  health_status: ProviderHealth;
+  health_error: string;
+  last_checked_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -589,6 +594,7 @@ export interface AgentOperationsSummary {
   tools: OperationsToolStat[];
   sessions: OperationsSessions;
   recent_turns: OperationsTurn[];
+  audit_24h?: number;
   cost_note: string;
 }
 
@@ -654,6 +660,71 @@ export interface MemoryFact {
   content: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface Job {
+  id: string;
+  kind: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "dead" | string;
+  payload: unknown;
+  result: unknown;
+  error: string;
+  attempts: number;
+  max_attempts: number;
+  run_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JobCounts {
+  queued: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+  dead: number;
+}
+
+export interface EventRecord {
+  id: string;
+  topic: string;
+  status: "pending" | "processing" | "processed" | "failed" | "dead" | string;
+  payload: unknown;
+  attempts: number;
+  max_attempts: number;
+  error: string;
+  available_at: string;
+  processed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EventCounts {
+  pending: number;
+  processing: number;
+  processed: number;
+  failed: number;
+  dead: number;
+}
+
+export interface RuntimeConfig {
+  service: { name: string; version: string; app_env: string; uptime_seconds: number };
+  policy_version: string;
+  runtime: RuntimeIdentity;
+  model_fallback: {
+    kind: string;
+    base_url: string;
+    model: string;
+    has_api_key: boolean;
+    configured: boolean;
+    timeout_seconds: number;
+    max_agent_iterations: number;
+  };
+  secret_encryption: { algorithm: string; key_source: "dedicated" | "jwt-secret-fallback" | "local-generated" | string };
+  worker: { enabled: boolean; interval_seconds: number; provider_probe_interval_seconds: number };
+  limits: Record<string, number>;
+  catalogs: Record<string, number>;
 }
 
 function queryString(params: Record<string, string | number | undefined>): string {
@@ -728,6 +799,22 @@ export const adminAPI = {
     api.get<{ entries: AuditEntry[] }>(`/admin/agent/audit${queryString({ limit })}`),
   listMemories: (agentID: string, q = "", limit = 50) =>
     api.get<{ facts: MemoryFact[] }>(`/admin/agent/memories${queryString({ agent_id: agentID, q, limit })}`),
+  listTurns: (params?: { agent_id?: string; limit?: number }) =>
+    api.get<{ turns: OperationsTurn[] }>(`/admin/agent/turns${queryString({ agent_id: params?.agent_id, limit: params?.limit })}`),
+
+  // Jobs, events & configuration
+  listJobs: (params?: { limit?: number; status?: string; kind?: string }) =>
+    api.get<{ jobs: Job[]; counts: JobCounts }>(`/admin/agent/jobs${queryString({
+      limit: params?.limit, status: params?.status, kind: params?.kind,
+    })}`),
+  retryJob: (id: string) => api.post<{ job: Job }>(`/admin/agent/jobs/${id}/retry`),
+  listEvents: (params?: { limit?: number; status?: string; topic?: string }) =>
+    api.get<{ events: EventRecord[]; counts: EventCounts }>(`/admin/agent/events${queryString({
+      limit: params?.limit, status: params?.status, topic: params?.topic,
+    })}`),
+  replayEvent: (id: string) => api.post<{ event: EventRecord }>(`/admin/agent/events/${id}/replay`),
+  probeProvider: (id: string) => api.post<{ job: Job; deduplicated: boolean }>(`/admin/agent/providers/${id}/probe`),
+  getConfig: () => api.get<RuntimeConfig>("/admin/agent/config"),
 
   // Operators (super admin)
   listOperators: () => api.get<{ operators: User[] }>("/admin/operators"),

@@ -26,17 +26,20 @@ var providerModelRe = regexp.MustCompile(providerModelPattern)
 // providerView is the API representation of a provider connection. API keys
 // are write-only: responses only include has_api_key and a masked hint.
 type providerView struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Kind         string    `json:"kind"`
-	BaseURL      string    `json:"base_url"`
-	HasAPIKey    bool      `json:"has_api_key"`
-	APIKeyHint   string    `json:"api_key_hint"`
-	Models       []string  `json:"models"`
-	DefaultModel string    `json:"default_model"`
-	IsDefault    bool      `json:"is_default"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	Kind          string     `json:"kind"`
+	BaseURL       string     `json:"base_url"`
+	HasAPIKey     bool       `json:"has_api_key"`
+	APIKeyHint    string     `json:"api_key_hint"`
+	Models        []string   `json:"models"`
+	DefaultModel  string     `json:"default_model"`
+	IsDefault     bool       `json:"is_default"`
+	HealthStatus  string     `json:"health_status"`
+	HealthError   string     `json:"health_error"`
+	LastCheckedAt *time.Time `json:"last_checked_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 func providerViewOf(p store.ProviderConnection) providerView {
@@ -48,6 +51,7 @@ func providerViewOf(p store.ProviderConnection) providerView {
 		ID: p.ID, Name: p.Name, Kind: agent.NormalizeKind(p.Kind), BaseURL: p.BaseURL,
 		HasAPIKey: p.APIKeyCiphertext != "", APIKeyHint: p.APIKeyHint,
 		Models: models, DefaultModel: p.DefaultModel, IsDefault: p.IsDefault,
+		HealthStatus: p.HealthStatus, HealthError: p.HealthError, LastCheckedAt: p.LastCheckedAt,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
 }
@@ -274,6 +278,9 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	view := providerViewOf(*created)
 	s.cpAudit(r, actx.claims, "provider.create", "provider_connection", created.ID, nil, view, "")
+	_ = s.st.AppendEvent(r.Context(), store.TopicProviderCreated, map[string]any{
+		"provider_id": view.ID, "name": view.Name, "kind": view.Kind,
+	})
 	writeJSON(w, http.StatusCreated, map[string]any{"provider": view})
 }
 
@@ -397,6 +404,9 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	after := providerViewOf(*updated)
 	s.cpAudit(r, actx.claims, "provider.update", "provider_connection", id, before, after, "")
+	_ = s.st.AppendEvent(r.Context(), store.TopicProviderUpdated, map[string]any{
+		"provider_id": after.ID, "name": after.Name, "kind": after.Kind,
+	})
 	writeOK(w, map[string]any{"provider": after})
 }
 
@@ -431,7 +441,41 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.cpAudit(r, actx.claims, "provider.delete", "provider_connection", id, before, nil, "")
+	_ = s.st.AppendEvent(r.Context(), store.TopicProviderDeleted, map[string]any{
+		"provider_id": id, "name": before.Name, "kind": before.Kind,
+	})
 	writeOK(w, map[string]any{"ok": true})
+}
+
+// handleProbeProvider queues a provider health probe job. If an active probe
+// job already exists for the connection it is returned with deduplicated=true.
+func (s *Server) handleProbeProvider(w http.ResponseWriter, r *http.Request) {
+	actx := authFrom(r.Context())
+	id, ok := cpPathUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	parsedID, err := uuid.Parse(id)
+	if err != nil {
+		writeCPError(w, cpBadRequest("Invalid id"))
+		return
+	}
+	if _, err := s.st.GetProviderConnection(r.Context(), parsedID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeCPError(w, cpNotFound("Provider connection not found"))
+			return
+		}
+		writeCPError(w, err)
+		return
+	}
+	job, created, err := s.st.EnqueueProviderProbe(r.Context(), parsedID)
+	if err != nil {
+		writeCPError(w, err)
+		return
+	}
+	s.cpAudit(r, actx.claims, "provider.probe", "provider_connection", id, nil,
+		map[string]any{"job_id": job.ID, "deduplicated": !created}, "")
+	writeJSON(w, http.StatusAccepted, map[string]any{"job": job, "deduplicated": !created})
 }
 
 // handleDiscoverProviderModels asks a provider for its model list. It accepts

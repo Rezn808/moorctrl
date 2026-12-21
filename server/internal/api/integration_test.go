@@ -230,9 +230,10 @@ func newTestEnv(t *testing.T) *testEnv {
 
 	cfg := &config.Config{
 		AppEnv: "test", DatabaseURL: dbURL, JWTSecret: "integration-test-secret-value",
-		TokenTTL: time.Hour, AllowedOrigins: []string{"http://localhost:3000"},
+		SecretKeySource: "dedicated", TokenTTL: time.Hour, AllowedOrigins: []string{"http://localhost:3000"},
 		LLMBaseURL: llmServer.URL + "/v1", LLMAPIKey: "test-llm-key", LLMModel: "gpt-4o-mini",
 		LLMTimeout: 10 * time.Second, MaxAgentIterations: 4,
+		WorkerEnabled: true, WorkerIntervalSeconds: 5, ProviderProbeIntervalSeconds: 900,
 	}
 	tokens := auth.NewTokenService(cfg.JWTSecret, cfg.TokenTTL)
 	rec := store.NewRecorder(st.DB)

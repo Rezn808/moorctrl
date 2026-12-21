@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
@@ -25,6 +26,9 @@ type ProviderConnection struct {
 	Models           []string
 	DefaultModel     string
 	IsDefault        bool
+	HealthStatus     string
+	HealthError      string
+	LastCheckedAt    *time.Time
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 }
@@ -42,14 +46,22 @@ type ProviderUpdate struct {
 	UpdatedBy        uuid.UUID
 }
 
-const providerColumns = `id::text, name, kind, base_url, api_key_ciphertext, api_key_hint, models, default_model, is_default, created_at, updated_at`
+const providerColumns = `id::text, name, kind, base_url, api_key_ciphertext, api_key_hint, models, default_model, is_default, health_status, health_error, last_checked_at, created_at, updated_at`
 
 func scanProvider(row interface{ Scan(dest ...any) error }) (*ProviderConnection, error) {
 	var p ProviderConnection
 	var modelsRaw []byte
+	var lastChecked sql.NullTime
 	if err := row.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKeyCiphertext, &p.APIKeyHint,
-		&modelsRaw, &p.DefaultModel, &p.IsDefault, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		&modelsRaw, &p.DefaultModel, &p.IsDefault, &p.HealthStatus, &p.HealthError, &lastChecked, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		return nil, err
+	}
+	if lastChecked.Valid {
+		t := lastChecked.Time
+		p.LastCheckedAt = &t
+	}
+	if p.HealthStatus == "" {
+		p.HealthStatus = "unknown"
 	}
 	p.Models = []string{}
 	if len(modelsRaw) > 0 {
@@ -160,9 +172,14 @@ func (s *Store) UpdateProviderConnection(ctx context.Context, id uuid.UUID, u Pr
 		models = []string{}
 	}
 	modelsJSON, _ := json.Marshal(models)
+	// Changing the endpoint, protocol or key invalidates any previous health probe.
 	row := tx.QueryRowContext(ctx, `UPDATE agent_provider_connections SET
 		name=$2, kind=$3, base_url=$4, api_key_ciphertext=$5, api_key_hint=$6, models=$7::jsonb,
-		default_model=$8, is_default = (is_default OR $9), updated_by=$10, updated_at=NOW()
+		default_model=$8, is_default = (is_default OR $9),
+		health_status = CASE WHEN kind = $3 AND base_url = $4 AND api_key_ciphertext = $5 THEN health_status ELSE 'unknown' END,
+		health_error = CASE WHEN kind = $3 AND base_url = $4 AND api_key_ciphertext = $5 THEN health_error ELSE '' END,
+		last_checked_at = CASE WHEN kind = $3 AND base_url = $4 AND api_key_ciphertext = $5 THEN last_checked_at ELSE NULL END,
+		updated_by=$10, updated_at=NOW()
 		WHERE id=$1 RETURNING `+providerColumns,
 		id, u.Name, u.Kind, u.BaseURL, u.APIKeyCiphertext, u.APIKeyHint, string(modelsJSON), u.DefaultModel, u.MakeDefault, uuidArg(u.UpdatedBy))
 	updated, err := scanProvider(row)
@@ -203,4 +220,18 @@ func (s *Store) DeleteProviderConnection(ctx context.Context, id uuid.UUID) erro
 		}
 	}
 	return tx.Commit()
+}
+
+// UpdateProviderHealth records the result of a provider probe.
+func (s *Store) UpdateProviderHealth(ctx context.Context, id uuid.UUID, status, errText string) error {
+	if status != "healthy" && status != "unhealthy" && status != "unknown" {
+		status = "unknown"
+	}
+	if len(errText) > 500 {
+		errText = errText[:500] + "…"
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE agent_provider_connections
+		SET health_status = $2, health_error = $3, last_checked_at = NOW(), updated_at = updated_at
+		WHERE id = $1`, id, status, errText)
+	return err
 }

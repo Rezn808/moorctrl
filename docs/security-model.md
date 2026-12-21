@@ -20,10 +20,10 @@ Neither layer can silently widen the other.
 
 | Tab key | Label | Capabilities |
 | --- | --- | --- |
-| `agent:/operations` | Agent Operations | Read and **mutate** the control plane, run agents, read telemetry, traces and audit. |
-| `agent:/policies` | Policies & Permissions | Read the control plane and evaluate the permission simulator. |
-| `agent:/runs` | Runs & Telemetry | Read telemetry, traces and memory facts. |
-| `agent:/audit` | Audit Log | Read audit entries. |
+| `agent:/operations` | Agent Operations | Read and **mutate** the control plane, run agents, probe providers, retry/replay queues, read telemetry, traces, queues and audit. |
+| `agent:/policies` | Policies & Permissions | Read the control plane, providers (no keys), queues, configuration and evaluate the permission simulator. |
+| `agent:/runs` | Runs & Telemetry | Read telemetry, traces, memory facts/turns, providers (no keys), queues and configuration. |
+| `agent:/audit` | Audit Log | Read audit entries, providers (no keys), queues and configuration. |
 
 Super admins implicitly hold every tab. Non-super-admin accounts hold the normalized, validated subset stored on their record; unknown keys are rejected when operators are created or updated. An inactive account or an account with no tabs fails closed.
 
@@ -34,10 +34,16 @@ Super admins implicitly hold every tab. Non-super-admin accounts hold the normal
 | `GET /api/admin/agent/control-plane` | any tab |
 | `POST /api/admin/agent/control-plane/authorize` | `agent:/operations` or `agent:/policies` |
 | All control-plane mutations (`POST`/`PATCH` agents, skills, teams, workflows, blocks, publish) | `agent:/operations` |
+| `GET /api/admin/agent/providers` | any tab |
+| `POST|PATCH|DELETE /api/admin/agent/providers…`, `…/providers/discover`, `…/providers/{id}/probe` | `agent:/operations` |
+| `GET /api/admin/agent/jobs`, `/events`, `/config` | any tab |
+| `POST /api/admin/agent/jobs/{id}/retry`, `POST /api/admin/agent/events/{id}/replay` | `agent:/operations` |
 | `POST /api/admin/agent/run` | `agent:/operations` |
-| `GET /api/admin/agent/operations`, `/traces`, `/traces/{id}`, `/memories` | `agent:/operations` or `agent:/runs` |
+| `GET /api/admin/agent/operations`, `/traces`, `/traces/{id}`, `/memories`, `/turns` | `agent:/operations` or `agent:/runs` |
 | `GET /api/admin/agent/audit` | `agent:/operations` or `agent:/audit` |
 | `/api/admin/operators*` | super admin only |
+
+The console sidebar uses the same tab rules: an item is shown when the operator holds a tab accepted by the page's primary read endpoint. Mutating buttons (create/edit/run/probe/retry/replay) are disabled unless the operator holds Agent Operations, and the API enforces the same rule independently.
 
 In addition to the route gate, every mutation handler re-checks `CanMutateControlPlane()` (defence in depth).
 
@@ -96,6 +102,7 @@ draft ──▶ active ──▶ paused ──▶ active
 - **Provider resolution** happens on every run: an explicit `connection_id` from the request, otherwise the default provider connection (or the first/only one), otherwise the environment fallback (`MOORCTL_LLM_BASE_URL`, `MOORCTL_LLM_API_KEY`, `MOORCTL_LLM_MODEL`). The model is chosen from the run request override, then the agent's model override, then the connection's default model, then the environment default model. Unknown connection ids and invalid model ids are rejected with 400 before any network call.
 - **Provider credentials** are resolved server-side only. API keys saved in a connection are decrypted in memory for the provider call; the environment key is read from the process environment. Neither is ever returned by the API or written to traces, audit entries or logs. The API only reports `has_api_key`, a masked hint (last four characters) and whether the active provider is usable.
 - **Unusable configurations fail closed**: Anthropic connections require an API key, and OpenAI-compatible connections pointing at `api.openai.com` require one too; keyless local OpenAI-compatible servers (Ollama, vLLM, LM Studio…) are allowed. Runs without a usable provider return 503 with an explanatory message.
+- **Run events** (`agent.run.completed`, `agent.run.failed`) record identifiers, status, stage, error text and numeric usage only — never prompt text, model output or credentials. Attempting to enqueue events/jobs with keys such as `token`, `secret`, `password`, `api_key`, `authorization` or `cookie` causes them to be stored with the value `[redacted]` (the runtime uses `usage.input` / `usage.output`).
 - Conversation turns and facts are scoped by agent id; facts are further keyed by agent. The memory explorer and run endpoint require `agent:/operations` or `agent:/runs`.
 
 ### Built-in tool hardening
@@ -129,6 +136,8 @@ Provider connections (`agent_provider_connections`) let operators configure any 
 - **Default management.** The first connection becomes the default automatically. Setting another connection as default clears the previous flag in the same transaction. Deleting the default promotes the oldest remaining connection, so exactly one default exists while connections remain.
 - **Model discovery** (`POST /api/admin/agent/providers/discover`) performs a short-timeout server-side `GET` against the provider's models endpoint. A stored key is reused for a saved `provider_id` only when the request's `kind` and `base_url` match that connection; overriding the endpoint requires an explicit key, so a saved secret is never forwarded to a different host. Discovery requires Agent Operations and returns the discovered ids without persisting them.
 - **Trust boundary.** Base URLs are operator-chosen, so the server will connect to whatever host the operator enters (including internal hosts). Treat the Agent Operations tab as privileged configuration access. Anthropic requests use the `x-api-key` and `anthropic-version` headers; OpenAI-compatible requests use `Authorization: Bearer` only when a key is present.
+- **Health probes.** `provider.probe` jobs are run by the embedded worker against the saved connection: the stored key is decrypted in memory, sent only to the saved base URL, and the response is reduced to a health status and a bounded error string. The probe never returns model data or key material to the API response. `POST …/providers/{id}/probe` only enqueues the job (audited as `provider.probe`) and requires Agent Operations.
+- **Durable queues.** `agent_jobs` and `agent_events` hold metadata and redacted payloads only; job results carry counts/timeouts or a bounded error. `POST …/jobs/{id}/retry` and `POST …/events/{id}/replay` require Agent Operations, are limited to failed/dead jobs or processed/failed/dead events, and are audited as `job.retry` / `event.replay`. `GET /api/admin/agent/config` accepts any tab but exposes only non-secret settings (presence flags for keys, never values).
 
 ## 7. Data protection and input handling
 
@@ -151,7 +160,9 @@ Every control-plane mutation writes an `agent_admin_audit` row with the actor (u
 - `provider.create`, `provider.update`, `provider.delete`
 - `operator.create`, `operator.update`, `operator.delete`
 
-Read-only decisions (the simulator) and agent runs are intentionally not audit rows; runs are recorded as traces. Audit writes happen after the transaction commits.
+- `job.retry`, `event.replay`, `provider.probe`
+
+Read-only decisions (the simulator) and agent runs are intentionally not audit rows; runs are recorded as traces and run events. Audit writes happen after the transaction commits. Listing jobs/events/configuration requires any tab and is not audited; retrying jobs, replaying events and queueing probes require Agent Operations and are audited.
 
 ## 9. Operator account rails
 
@@ -168,6 +179,7 @@ Read-only decisions (the simulator) and agent runs are intentionally not audit r
 - Restrict `MOORCTL_ALLOWED_ORIGINS` to your console origin.
 - Serve the API and console over HTTPS (terminate TLS at a reverse proxy). Because JWTs are sent as `Authorization` headers, keep the proxy from logging headers.
 - Set `MOORCTL_SEED_DEMO=false` unless you want the demo workspace.
+- Keep the embedded worker enabled (`MOORCTL_WORKER_ENABLED=true`) so provider probes and run-failure follow-ups are processed; it is safe with several API replicas (row-locked claims). Lower `MOORCTL_PROVIDER_PROBE_INTERVAL_SECONDS` if you want tighter health detection than the 15-minute default.
 - Use a dedicated PostgreSQL role that owns only the moorCtlr database.
 - If you add connectors or executors that perform external actions, keep human approval and channel guardrails enforced in that executor — the control plane decision is necessary but not sufficient.
 

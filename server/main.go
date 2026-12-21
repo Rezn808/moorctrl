@@ -24,6 +24,7 @@ import (
 	"github.com/moorctl/moorctl/internal/config"
 	"github.com/moorctl/moorctl/internal/secret"
 	"github.com/moorctl/moorctl/internal/store"
+	"github.com/moorctl/moorctl/internal/worker"
 )
 
 func main() {
@@ -62,10 +63,11 @@ func main() {
 		log.Printf("WARNING: MOORCTL_JWT_SECRET is not set; using an ephemeral development secret. Sessions reset on restart.")
 	}
 
-	secrets, err := resolveSecrets(ctx, st, cfg)
+	secrets, keySource, err := resolveSecrets(ctx, st, cfg)
 	if err != nil {
 		log.Fatalf("secret configuration failed: %v", err)
 	}
+	cfg.SecretKeySource = keySource
 
 	tokens := auth.NewTokenService(cfg.JWTSecret, cfg.TokenTTL)
 	rec := store.NewRecorder(st.DB)
@@ -75,6 +77,11 @@ func main() {
 	}
 	runner := agent.NewRunner(st, rec, tools.DefaultRegistry(), env, secrets, cfg.MaxAgentIterations)
 	server := api.New(cfg, st, tokens, runner, secrets)
+	if cfg.WorkerEnabled {
+		w := worker.New(st, secrets,
+			time.Duration(cfg.ProviderProbeIntervalSeconds)*time.Second, 20*time.Second)
+		go w.Run(ctx, time.Duration(cfg.WorkerIntervalSeconds)*time.Second)
+	}
 
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
@@ -89,6 +96,7 @@ func main() {
 	go func() {
 		log.Printf("moorCtlr %s listening on %s (env=%s)", api.Version, cfg.Addr, cfg.AppEnv)
 		log.Printf("environment fallback provider: configured=%v model=%s base_url=%s", cfg.LLMConfigured(), cfg.LLMModel, cfg.LLMBaseURL)
+		log.Printf("worker: enabled=%v interval=%ds provider_probe_interval=%ds", cfg.WorkerEnabled, cfg.WorkerIntervalSeconds, cfg.ProviderProbeIntervalSeconds)
 		errCh <- httpServer.ListenAndServe()
 	}()
 
@@ -143,44 +151,44 @@ func bootstrapAdmin(ctx context.Context, st *store.Store, cfg *config.Config) er
 //  1. MOORCTL_SECRET_KEY (recommended, required to be stable across restarts);
 //  2. MOORCTL_JWT_SECRET when it was explicitly configured;
 //  3. a random key generated once and stored in agent_meta (development only).
-func resolveSecrets(ctx context.Context, st *store.Store, cfg *config.Config) (*secret.Box, error) {
+func resolveSecrets(ctx context.Context, st *store.Store, cfg *config.Config) (*secret.Box, string, error) {
 	material := strings.TrimSpace(cfg.SecretKey)
-	usingFallback := false
+	source := "dedicated"
 	if material == "" && !cfg.JWTSecretGenerated {
 		material = cfg.JWTSecret
-		usingFallback = true
+		source = "jwt-secret-fallback"
 	}
 	if material == "" {
-		usingFallback = true
+		source = "local-generated"
 		raw, ok, err := st.GetMeta(ctx, "local_secret_key")
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if ok {
 			var stored struct {
 				Key string `json:"key"`
 			}
 			if err := json.Unmarshal(raw, &stored); err != nil || stored.Key == "" {
-				return nil, errors.New("stored local encryption key is invalid")
+				return nil, "", errors.New("stored local encryption key is invalid")
 			}
 			material = stored.Key
 		} else {
 			generated, err := secret.GenerateKey()
 			if err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			if err := st.SetMeta(ctx, "local_secret_key", map[string]string{"key": generated}); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			material = generated
 		}
 	}
 	box, err := secret.NewBox(material)
 	if err != nil {
-		return nil, fmt.Errorf("configure secret key: %w", err)
+		return nil, "", fmt.Errorf("configure secret key: %w", err)
 	}
-	if usingFallback {
-		log.Printf("NOTE: MOORCTL_SECRET_KEY is not set; provider API keys are encrypted with a fallback key. Set MOORCTL_SECRET_KEY for production deployments.")
+	if source != "dedicated" {
+		log.Printf("NOTE: MOORCTL_SECRET_KEY is not set; provider API keys are encrypted with a fallback key (%s). Set MOORCTL_SECRET_KEY for production deployments.", source)
 	}
-	return box, nil
+	return box, source, nil
 }
