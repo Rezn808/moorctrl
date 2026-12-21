@@ -1,0 +1,23 @@
+# Environment files (keep the examples)
+.env
+.env.local
+.env.*.local
+*.env
+!.env.example
+
+# Go
+server/bin/
+*.test
+*.out
+cover.out
+
+# Node / Next.js
+node_modules/
+admin/.next/
+admin/out/
+admin/*.tsbuildinfo
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

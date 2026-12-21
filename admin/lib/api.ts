@@ -1,0 +1,669 @@
+import axios, { AxiosError } from "axios";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api";
+const TOKEN_KEY = "moorctl_token";
+
+export function getToken(): string {
+  if (typeof window === "undefined") return "";
+  return localStorage.getItem(TOKEN_KEY) || "";
+}
+
+export function setToken(token: string) {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken() {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+export const api = axios.create({ baseURL: API_BASE, timeout: 180000 });
+
+api.interceptors.request.use((config) => {
+  const token = getToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+api.interceptors.response.use(
+  (response) => response,
+  (error: AxiosError) => {
+    const status = error.response?.status;
+    const url = error.config?.url || "";
+    if (status === 401 && !url.includes("/auth/login")) {
+      clearToken();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("moorctl:session-expired"));
+      }
+    }
+    return Promise.reject(error);
+  },
+);
+
+// ── Auth and operators ──────────────────────────────────────────────────────
+
+export interface User {
+  id: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  is_active: boolean;
+  is_super_admin: boolean;
+  console_permissions: string[];
+}
+
+export interface LoginResponse {
+  token: string;
+  expires_at: string;
+  user: User;
+}
+
+export interface OperatorInput {
+  email?: string;
+  first_name?: string;
+  last_name?: string;
+  password?: string;
+  is_super_admin?: boolean;
+  console_permissions?: string[];
+}
+
+export interface OperatorUpdateInput {
+  first_name?: string;
+  last_name?: string;
+  password?: string;
+  is_active?: boolean;
+  console_permissions?: string[];
+}
+
+// ── Control plane ───────────────────────────────────────────────────────────
+
+export interface ControlPlaneStage {
+  key: string;
+  index: number;
+  name: string;
+  label: string;
+  description: string;
+  span_match: string[];
+}
+
+export interface ControlPlaneAIPermission {
+  key: string;
+  label: string;
+  description: string;
+  group: string;
+  risk: "low" | "medium" | "high" | "critical";
+  external: boolean;
+  requires: string[];
+}
+
+export interface ControlPlaneAutonomyLevel {
+  key: string;
+  label: string;
+  description: string;
+  requirement: string;
+  super_admin_only: boolean;
+}
+
+export interface ControlPlaneOrchestrationMode { key: string; label: string; description: string; }
+export interface ControlPlaneBlockType { key: string; label: string; description: string; }
+export interface ControlPlaneConsoleTab { key: string; label: string; description: string; }
+
+export interface ControlPlaneGuardrails {
+  require_human_approval: boolean;
+  allowed_channels: string[];
+  max_actions_per_day: number;
+}
+
+export interface ControlPlaneGuardrailsInput {
+  require_human_approval?: boolean;
+  allowed_channels?: string[];
+  max_actions_per_day?: number;
+}
+
+export interface RuntimeToolSummary {
+  name: string;
+  description: string;
+  required_permissions: string[];
+}
+
+export interface RuntimeIdentity {
+  name: string;
+  provider: string;
+  model: string;
+  prompt_version: string;
+  tools: RuntimeToolSummary[];
+  runtime_capabilities: string[];
+  memory_scopes: string[];
+  llm_configured: boolean;
+}
+
+export interface ControlPlaneSkill {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  category: string;
+  stage: string;
+  risk_level: "low" | "medium" | "high" | "critical";
+  required_permissions: string[];
+  tool_names: string[];
+  external_side_effect: boolean;
+  requires_approval: boolean;
+  builtin: boolean;
+  status: "active" | "disabled";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ControlPlaneSkillView extends ControlPlaneSkill {
+  stage_label: string;
+  agent_count: number;
+}
+
+export interface ControlPlaneSkillInput {
+  key?: string;
+  name?: string;
+  description?: string;
+  category?: string;
+  stage?: string;
+  risk_level?: string;
+  required_permissions?: string[];
+  tool_names?: string[];
+  external_side_effect?: boolean;
+  requires_approval?: boolean;
+  status?: string;
+}
+
+export interface ControlPlaneSkillAssessment {
+  key: string;
+  name: string;
+  stage: string;
+  risk_level: string;
+  status: string;
+  attached: boolean;
+  satisfied: boolean;
+  missing_permissions: string[];
+  external_side_effect: boolean;
+  requires_approval: boolean;
+}
+
+export type ControlPlaneStatus = "draft" | "active" | "paused" | "archived";
+
+export interface ControlPlaneAgent {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  role: string;
+  instructions: string;
+  model: string;
+  status: ControlPlaneStatus;
+  autonomy: string;
+  permissions: string[];
+  skills: string[];
+  guardrails: ControlPlaneGuardrails;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ControlPlaneAgentView extends ControlPlaneAgent {
+  effective_permissions: string[];
+  skill_details: ControlPlaneSkillAssessment[];
+  effective_skills: string[];
+  issues: string[];
+}
+
+export interface ControlPlaneAgentInput {
+  key?: string;
+  name?: string;
+  description?: string;
+  role?: string;
+  instructions?: string;
+  model?: string;
+  autonomy?: string;
+  permissions?: string[];
+  skills?: string[];
+  guardrails?: ControlPlaneGuardrailsInput;
+  workflow_id?: string;
+  add_to_workflow?: boolean;
+  block_stage?: string;
+  block_label?: string;
+  change_note?: string;
+}
+
+export interface ControlPlaneTeamMemberInput {
+  agent_id: string;
+  role?: string;
+  stage: string;
+  handoff_rule?: string;
+}
+
+export interface ControlPlaneTeamMemberView {
+  agent_id: string;
+  agent_key: string;
+  agent_name: string;
+  agent_status: string;
+  agent_autonomy: string;
+  role: string;
+  stage: string;
+  handoff_rule: string;
+  position: number;
+  scoped_permissions: string[];
+  effective_skills: string[];
+  issues: string[];
+}
+
+export interface ControlPlaneTeamView {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  goal: string;
+  orchestration_mode: string;
+  status: ControlPlaneStatus;
+  permissions: string[];
+  guardrails: ControlPlaneGuardrails;
+  members: ControlPlaneTeamMemberView[];
+  effective_permissions: string[];
+  issues: string[];
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ControlPlaneTeamInput {
+  key?: string;
+  name?: string;
+  description?: string;
+  goal?: string;
+  orchestration_mode?: string;
+  permissions?: string[];
+  guardrails?: ControlPlaneGuardrailsInput;
+  members?: ControlPlaneTeamMemberInput[];
+  workflow_id?: string;
+  add_to_workflow?: boolean;
+  block_stage?: string;
+  block_label?: string;
+  change_note?: string;
+}
+
+export interface ControlPlaneWorkflowBlock {
+  id: string;
+  type: "stage" | "agent" | "team" | "gate" | string;
+  label: string;
+  stage?: string;
+  agent_id?: string;
+  team_id?: string;
+  approval_gate: boolean;
+  on_failure: string;
+  note?: string;
+}
+
+export interface ControlPlaneWorkflowVersion {
+  version: number;
+  name: string;
+  description: string;
+  status: string;
+  change_note: string;
+  created_by: string | null;
+  created_by_email: string;
+  created_at: string;
+}
+
+export interface ControlPlaneWorkflowIssue {
+  block_id?: string;
+  severity: "error" | "warning";
+  message: string;
+}
+
+export interface ControlPlaneWorkflowView {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  status: "draft" | "published" | "archived";
+  builtin: boolean;
+  version: number;
+  published_version: number | null;
+  blocks: ControlPlaneWorkflowBlock[];
+  versions: ControlPlaneWorkflowVersion[];
+  issues: ControlPlaneWorkflowIssue[];
+  block_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ControlPlaneBlockInput {
+  id?: string;
+  type: string;
+  stage?: string;
+  agent_id?: string;
+  team_id?: string;
+  label?: string;
+  approval_gate?: boolean;
+  on_failure?: string;
+  note?: string;
+  position?: number;
+  change_note?: string;
+}
+
+export interface ControlPlaneWorkflowInput {
+  key?: string;
+  name?: string;
+  description?: string;
+  start_canonical?: boolean;
+  blocks?: ControlPlaneBlockInput[];
+  change_note?: string;
+}
+
+export interface ControlPlaneOperator {
+  user_id: string;
+  email: string;
+  is_super_admin: boolean;
+  can_mutate: boolean;
+  console_permissions: string[];
+  grantable_ai_permissions: string[];
+}
+
+export interface ControlPlaneTotals {
+  agents: number;
+  agents_active: number;
+  agents_draft: number;
+  agents_paused: number;
+  agents_archived: number;
+  skills: number;
+  custom_skills: number;
+  disabled_skills: number;
+  teams: number;
+  teams_active: number;
+  workflows: number;
+  workflows_published: number;
+  workflows_draft: number;
+  sensitive_grants: number;
+  external_grants: number;
+  auto_execution_agents: number;
+  waived_approval_agents: number;
+  waived_approval_teams?: number;
+}
+
+export interface ControlPlaneOverview {
+  generated_at: string;
+  policy_version: string;
+  binding_note: string;
+  runtime: RuntimeIdentity;
+  operator: ControlPlaneOperator;
+  catalog: {
+    stages: ControlPlaneStage[];
+    ai_permissions: ControlPlaneAIPermission[];
+    autonomy_levels: ControlPlaneAutonomyLevel[];
+    orchestration_modes: ControlPlaneOrchestrationMode[];
+    block_types: ControlPlaneBlockType[];
+    on_failure_modes: string[];
+    channels: string[];
+    action_types: string[];
+    tool_names: string[];
+    console_tabs: ControlPlaneConsoleTab[];
+    limits: {
+      max_workflow_blocks: number;
+      max_team_members: number;
+      max_actions_per_day: number;
+      max_instructions_len: number;
+    };
+  };
+  agents: ControlPlaneAgentView[];
+  skills: ControlPlaneSkillView[];
+  teams: ControlPlaneTeamView[];
+  workflows: ControlPlaneWorkflowView[];
+  security: { rules: string[]; totals: ControlPlaneTotals };
+}
+
+export interface ControlPlaneAuthCheck { name: string; passed: boolean; detail: string; }
+
+export interface ControlPlaneAuthorizationDecision {
+  allowed: boolean;
+  decision: "allow" | "deny";
+  reasons: string[];
+  checks: ControlPlaneAuthCheck[];
+  agent_id: string | null;
+  agent_name: string;
+  team_id: string | null;
+  team_name: string;
+  effective_permissions: string[];
+  effective_skills: string[];
+  approval_required: boolean;
+  autonomy: string;
+  guardrails?: ControlPlaneGuardrails;
+  policy_version: string;
+  note: string;
+}
+
+export interface ControlPlaneAuthorizationInput {
+  agent_id?: string;
+  team_id?: string;
+  skill_key?: string;
+  permission?: string;
+  stage?: string;
+  channel?: string;
+  action_type?: string;
+}
+
+// ── Runtime runs, telemetry, traces, audit, memory ──────────────────────────
+
+export interface RunAgentInput {
+  agent_id: string;
+  team_id?: string;
+  prompt: string;
+  session_id?: string;
+  max_iterations?: number;
+}
+
+export interface RunToolCall {
+  name: string;
+  arguments: string;
+  result_preview: string;
+  ok: boolean;
+  duration_ms: number;
+}
+
+export interface RunAgentResult {
+  trace_id: string;
+  status: string;
+  agent_id: string;
+  agent_key: string;
+  agent_name: string;
+  team_id?: string;
+  team_name?: string;
+  session_id: string;
+  response: string;
+  model: string;
+  provider: string;
+  autonomy: string;
+  approval_required: boolean;
+  effective_permissions: string[];
+  effective_skills: string[];
+  iterations: number;
+  tool_calls: RunToolCall[];
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+  duration_ms: number;
+}
+
+export interface OperationsTraceHealth {
+  total: number;
+  succeeded: number;
+  failed: number;
+  running: number;
+  avg_duration_ms: number;
+  total_tokens: number;
+  total_cost_usd: number;
+}
+
+export interface OperationsKindStat { kind: string; total: number; failed: number; running: number; avg_duration_ms: number; }
+export interface OperationsStageStat { stage: string; spans: number; failed: number; avg_duration_ms: number; }
+export interface OperationsModelStat {
+  provider: string; model: string; calls: number; failed: number;
+  tokens_in: number; tokens_out: number; cost_usd: number; avg_duration_ms: number;
+}
+export interface OperationsToolStat { tool_name: string; calls: number; failed: number; avg_duration_ms: number; }
+export interface OperationsSessions { sessions: number; turns: number; tokens: number; last_turn_at: string | null; }
+
+export interface OperationsTurn {
+  id: string; agent_id: string; agent_name: string; session_id: string;
+  role: string; content_preview: string; token_count: number; created_at: string;
+}
+
+export interface AgentOperationsSummary {
+  generated_at: string;
+  hours: number;
+  agent_id?: string;
+  service: { name: string; version: string; uptime_seconds: number };
+  runtime: RuntimeIdentity;
+  traces: OperationsTraceHealth;
+  kinds: OperationsKindStat[];
+  stages: OperationsStageStat[];
+  models: OperationsModelStat[];
+  tools: OperationsToolStat[];
+  sessions: OperationsSessions;
+  recent_turns: OperationsTurn[];
+  cost_note: string;
+}
+
+export interface AgentTraceRun {
+  trace_id: string;
+  kind: string;
+  status: string;
+  agent_id: string;
+  agent_name: string;
+  team_id: string;
+  team_name: string;
+  model: string;
+  prompt_version: string;
+  started_at: string;
+  finished_at: string | null;
+  duration_ms: number;
+  total_tokens: number;
+  total_cost_usd: number;
+  error: string;
+}
+
+export interface AgentTraceDetail extends AgentTraceRun {
+  input: unknown;
+  output: unknown;
+}
+
+export interface AgentTraceSpan {
+  id: string;
+  stage: string;
+  name: string;
+  status: string;
+  started_at: string;
+  duration_ms: number;
+  model: string;
+  prompt_version: string;
+  tool_name: string;
+  tool_args: unknown;
+  input: unknown;
+  output: unknown;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+  error: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  actor_user_id: string | null;
+  actor_email: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  before: unknown;
+  after: unknown;
+  reason: string;
+  created_at: string;
+}
+
+export interface MemoryFact {
+  id: string;
+  agent_id: string;
+  key: string;
+  content: string;
+  created_at: string;
+  updated_at: string;
+}
+
+function queryString(params: Record<string, string | number | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") q.set(key, String(value));
+  }
+  const encoded = q.toString();
+  return encoded ? `?${encoded}` : "";
+}
+
+export const adminAPI = {
+  // Auth
+  login: (email: string, password: string) =>
+    api.post<LoginResponse>("/auth/login", { email, password }),
+  me: () => api.get<{ user: User }>("/auth/me"),
+  logout: () => api.post<{ ok: boolean }>("/auth/logout"),
+
+  // Control plane
+  getAgentControlPlane: () =>
+    api.get<ControlPlaneOverview>("/admin/agent/control-plane"),
+  createControlPlaneAgent: (data: ControlPlaneAgentInput) =>
+    api.post<{ agent: ControlPlaneAgentView; workflow: ControlPlaneWorkflowView | null }>("/admin/agent/control-plane/agents", data),
+  updateControlPlaneAgent: (id: string, data: ControlPlaneAgentInput) =>
+    api.patch<{ agent: ControlPlaneAgentView }>(`/admin/agent/control-plane/agents/${id}`, data),
+  setControlPlaneAgentStatus: (id: string, status: ControlPlaneStatus, reason = "") =>
+    api.post<{ agent: ControlPlaneAgentView; unchanged?: boolean }>(`/admin/agent/control-plane/agents/${id}/status`, { status, reason }),
+  createControlPlaneSkill: (data: ControlPlaneSkillInput) =>
+    api.post<{ skill: ControlPlaneSkillView }>("/admin/agent/control-plane/skills", data),
+  updateControlPlaneSkill: (id: string, data: ControlPlaneSkillInput) =>
+    api.patch<{ skill: ControlPlaneSkillView }>(`/admin/agent/control-plane/skills/${id}`, data),
+  createControlPlaneTeam: (data: ControlPlaneTeamInput) =>
+    api.post<{ team: ControlPlaneTeamView; workflow: ControlPlaneWorkflowView | null; block?: ControlPlaneWorkflowBlock }>("/admin/agent/control-plane/teams", data),
+  updateControlPlaneTeam: (id: string, data: ControlPlaneTeamInput) =>
+    api.patch<{ team: ControlPlaneTeamView }>(`/admin/agent/control-plane/teams/${id}`, data),
+  setControlPlaneTeamStatus: (id: string, status: ControlPlaneStatus, reason = "") =>
+    api.post<{ team: ControlPlaneTeamView; unchanged?: boolean }>(`/admin/agent/control-plane/teams/${id}/status`, { status, reason }),
+  createControlPlaneWorkflow: (data: ControlPlaneWorkflowInput) =>
+    api.post<{ workflow: ControlPlaneWorkflowView }>("/admin/agent/control-plane/workflows", data),
+  updateControlPlaneWorkflow: (id: string, data: ControlPlaneWorkflowInput) =>
+    api.patch<{ workflow: ControlPlaneWorkflowView }>(`/admin/agent/control-plane/workflows/${id}`, data),
+  addControlPlaneWorkflowBlock: (id: string, data: ControlPlaneBlockInput) =>
+    api.post<{ workflow: ControlPlaneWorkflowView; block: ControlPlaneWorkflowBlock }>(`/admin/agent/control-plane/workflows/${id}/blocks`, data),
+  publishControlPlaneWorkflow: (id: string) =>
+    api.post<{ workflow: ControlPlaneWorkflowView; unchanged?: boolean }>(`/admin/agent/control-plane/workflows/${id}/publish`),
+  authorizeControlPlane: (data: ControlPlaneAuthorizationInput) =>
+    api.post<ControlPlaneAuthorizationDecision>("/admin/agent/control-plane/authorize", data),
+
+  // Runtime & telemetry
+  runAgent: (data: RunAgentInput) =>
+    api.post<RunAgentResult>("/admin/agent/run", data),
+  getAgentOperations: (hours: number, agentID?: string) =>
+    api.get<AgentOperationsSummary>(`/admin/agent/operations${queryString({ hours, agent_id: agentID })}`),
+  listAgentTraces: (params?: { limit?: number; status?: string; kind?: string; agent_id?: string }) =>
+    api.get<{ traces: AgentTraceRun[] }>(`/admin/agent/traces${queryString({
+      limit: params?.limit, status: params?.status, kind: params?.kind, agent_id: params?.agent_id,
+    })}`),
+  getAgentTrace: (traceId: string) =>
+    api.get<{ trace: AgentTraceDetail; spans: AgentTraceSpan[] }>(`/admin/agent/traces/${encodeURIComponent(traceId)}`),
+  listAudit: (limit = 50) =>
+    api.get<{ entries: AuditEntry[] }>(`/admin/agent/audit${queryString({ limit })}`),
+  listMemories: (agentID: string, q = "", limit = 50) =>
+    api.get<{ facts: MemoryFact[] }>(`/admin/agent/memories${queryString({ agent_id: agentID, q, limit })}`),
+
+  // Operators (super admin)
+  listOperators: () => api.get<{ operators: User[] }>("/admin/operators"),
+  createOperator: (data: OperatorInput) => api.post<{ operator: User }>("/admin/operators", data),
+  updateOperator: (id: string, data: OperatorUpdateInput) => api.patch<{ operator: User }>(`/admin/operators/${id}`, data),
+  deleteOperator: (id: string) => api.delete<{ ok: boolean }>(`/admin/operators/${id}`),
+};

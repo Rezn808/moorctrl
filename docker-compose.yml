@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: moorctl
+      POSTGRES_PASSWORD: ${MOORCTL_DB_PASSWORD:-moorctl}
+      POSTGRES_DB: moorctl
+    volumes:
+      - moorctl-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U moorctl -d moorctl"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  server:
+    build: ./server
+    environment:
+      MOORCTL_ADDR: ":8080"
+      MOORCTL_APP_ENV: ${MOORCTL_APP_ENV:-development}
+      MOORCTL_DATABASE_URL: postgres://moorctl:${MOORCTL_DB_PASSWORD:-moorctl}@db:5432/moorctl?sslmode=disable
+      MOORCTL_JWT_SECRET: ${MOORCTL_JWT_SECRET:-}
+      MOORCTL_ADMIN_EMAIL: ${MOORCTL_ADMIN_EMAIL:-admin@moorctl.local}
+      MOORCTL_ADMIN_PASSWORD: ${MOORCTL_ADMIN_PASSWORD:?set MOORCTL_ADMIN_PASSWORD in .env (minimum 8 characters)}
+      MOORCTL_ALLOWED_ORIGINS: ${MOORCTL_ALLOWED_ORIGINS:-http://localhost:3000}
+      MOORCTL_SEED_DEMO: ${MOORCTL_SEED_DEMO:-true}
+      MOORCTL_LLM_BASE_URL: ${MOORCTL_LLM_BASE_URL:-https://api.openai.com/v1}
+      MOORCTL_LLM_API_KEY: ${MOORCTL_LLM_API_KEY:-}
+      MOORCTL_LLM_MODEL: ${MOORCTL_LLM_MODEL:-gpt-4o-mini}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  admin:
+    build:
+      context: ./admin
+      args:
+        # Baked into the browser bundle at build time. Change this when the API
+        # is served from a different origin than http://localhost:8080.
+        NEXT_PUBLIC_API_URL: ${MOORCTL_PUBLIC_API_URL:-http://localhost:8080/api}
+    depends_on:
+      - server
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+volumes:
+  moorctl-db:

@@ -1,0 +1,397 @@
+# HTTP API
+
+Base URL: `http://localhost:8080/api` (configurable via `MOORCTL_ADDR`; the admin console uses `NEXT_PUBLIC_API_URL`).
+
+- Requests and responses are JSON (`Content-Type: application/json`).
+- Except for `GET /api/health` and `POST /api/auth/login`, every endpoint requires `Authorization: Bearer <token>`.
+- Errors use `{"error": "message"}` with an appropriate HTTP status. Authorization failures return `401`, missing console permissions or policy denials return `403`, validation failures `400`, conflicts `409`, missing resources `404`.
+- Request bodies are strictly decoded: unknown fields are rejected, and every body has a size limit.
+
+## Authentication
+
+### `POST /api/auth/login`
+
+```json
+{ "email": "admin@moorctl.local", "password": "…" }
+```
+
+`200 OK`
+
+```json
+{
+  "token": "<jwt>",
+  "expires_at": "2026-01-01T00:00:00Z",
+  "user": {
+    "id": "uuid", "email": "admin@moorctl.local",
+    "first_name": "Admin", "last_name": "",
+    "is_active": true, "is_super_admin": true,
+    "console_permissions": ["agent:/operations", "agent:/policies", "agent:/runs", "agent:/audit"]
+  }
+}
+```
+
+Failed logins return `401 {"error":"invalid email or password"}`. After 10 failed attempts in 5 minutes for one IP the endpoint returns `429` with `Retry-After`.
+
+### `GET /api/auth/me`
+
+Returns `{"user": { …same user shape as login… }}` with the operator's effective console permissions.
+
+### `POST /api/auth/logout`
+
+Stateless acknowledgement: `{"ok": true}`. Clients discard their token.
+
+### `GET /api/health`
+
+Public. `{"status":"ok","service":"moorctl","version":"0.1.0"}`.
+
+## Control plane
+
+All control-plane routes require an authenticated operator. `GET /api/admin/agent/control-plane` and `POST …/authorize` accept any console tab / `operations` or `policies` respectively; every mutation requires `agent:/operations` (see the route matrix in [security-model.md](security-model.md)).
+
+### `GET /api/admin/agent/control-plane`
+
+The complete read model used by the console:
+
+```jsonc
+{
+  "generated_at": "…",
+  "policy_version": "moorctl-policy-v1",
+  "binding_note": "…",
+  "runtime": {
+    "name": "moorctl-runtime", "provider": "openai-compatible",
+    "model": "gpt-4o-mini", "prompt_version": "moorctl-agent-v1",
+    "tools": [{ "name": "fetch_url", "description": "…", "required_permissions": ["ai:research.web"] }],
+    "runtime_capabilities": ["chat", "tool_calling", "…"],
+    "memory_scopes": ["conversation", "facts"],
+    "llm_configured": true
+  },
+  "operator": {
+    "user_id": "uuid", "email": "…", "is_super_admin": true, "can_mutate": true,
+    "console_permissions": ["agent:/operations", "…"],
+    "grantable_ai_permissions": ["ai:memory.read", "…"]
+  },
+  "catalog": {
+    "stages": [{ "key": "research", "index": 4, "name": "Research", "label": "04 Research", "description": "…", "span_match": ["memory","retrieval","tool","research"] }],
+    "ai_permissions": [{ "key": "ai:message.send", "label": "Send messages", "description": "…", "group": "Messaging", "risk": "high", "external": true, "requires": ["agent:/operations","agent:/policies"] }],
+    "autonomy_levels": [{ "key": "execute_auto", "label": "Execute automatically", "description": "…", "requirement": "…", "super_admin_only": true }],
+    "orchestration_modes": [{ "key": "sequential", "label": "Sequential handoff", "description": "…" }],
+    "block_types": [{ "key": "gate", "label": "Approval gate", "description": "…" }],
+    "on_failure_modes": ["stop","continue","escalate"],
+    "channels": ["email","chat","slack","sms","social","webhook","system"],
+    "action_types": ["send_message","email_send","content_publish","webhook_call"],
+    "tool_names": ["calculator","current_time","fetch_url","recall_memory","search_memory","search_web","store_memory"],
+    "console_tabs": [{ "key": "agent:/operations", "label": "Agent Operations", "description": "…" }],
+    "limits": { "max_workflow_blocks": 64, "max_team_members": 24, "max_actions_per_day": 1000, "max_instructions_len": 16000 }
+  },
+  "agents": [ /* agent views: stored fields + effective_permissions, skill_details, effective_skills, issues */ ],
+  "skills": [ /* stored skills + stage_label, agent_count */ ],
+  "teams": [ /* team views: stored fields + members[].scoped_permissions/effective_skills/issues, effective_permissions, issues */ ],
+  "workflows": [ /* workflow + blocks, versions, issues, block_count */ ],
+  "security": { "rules": ["…"], "totals": { "agents": 2, "agents_active": 2, "sensitive_grants": 0, "…": 0 } }
+}
+```
+
+### Agents
+
+#### `POST /api/admin/agent/control-plane/agents`
+
+```json
+{
+  "key": "optional-stable-key",
+  "name": "Analyst",
+  "description": "…", "role": "Researcher",
+  "instructions": "…",
+  "model": "optional-model-override",
+  "autonomy": "draft_only",
+  "permissions": ["ai:memory.read", "ai:research.web"],
+  "skills": ["memory.recall", "web.research"],
+  "guardrails": { "require_human_approval": true, "allowed_channels": [], "max_actions_per_day": 10 },
+  "workflow_id": "optional-uuid",
+  "add_to_workflow": true,
+  "block_stage": "research",
+  "block_label": "Analyst · 04 Research",
+  "change_note": "optional"
+}
+```
+
+- Creates a **draft** agent (status is never set by create; autonomy defaults to `suggest`).
+- `key` is derived from `name` when omitted and must be unique (1–80 chars of lowercase letters, digits, `.`, `_`, `-`).
+- Every attached skill must be active and satisfied by the supplied permissions.
+- When `workflow_id` is supplied (and `add_to_workflow` is not `false`), the agent is appended to that workflow as a new agent block in a new draft version. `block_stage` defaults to the first attached skill's stage.
+- `201 Created` → `{"agent": AgentView, "workflow": WorkflowView | null}`.
+
+#### `PATCH /api/admin/agent/control-plane/agents/{id}`
+
+Partial update of the same fields except `key` and workflow-block fields. Active agents are re-validated as if being activated. Archived agents cannot be modified (409). Returns `{"agent": AgentView}`.
+
+#### `POST /api/admin/agent/control-plane/agents/{id}/status`
+
+```json
+{ "status": "active", "reason": "optional, max 300 chars" }
+```
+
+Allowed transitions: `draft → active | archived`, `active → paused | archived`, `paused → active | archived`. Same-status requests return `{"agent": …, "unchanged": true}`. Activation re-checks every invariant (at least one attached skill, all active and satisfied, grantability, super-admin rules). Returns `{"agent": AgentView}`.
+
+### Skills
+
+#### `POST /api/admin/agent/control-plane/skills`
+
+```json
+{
+  "name": "Currency conversion check", "key": "optional",
+  "description": "…", "category": "Intelligence", "stage": "research",
+  "risk_level": "low",
+  "required_permissions": ["ai:data.read", "ai:research.web"],
+  "tool_names": ["calculator"],
+  "external_side_effect": false, "requires_approval": false
+}
+```
+
+- Creates a custom, active skill. At least one AI permission is required; `tool_names` must be registered runtime tools. `external_side_effect` is immutable after creation.
+- Operators may only include permissions they are allowed to grant (403 otherwise).
+- `201 Created` → `{"skill": SkillView}`.
+
+#### `PATCH /api/admin/agent/control-plane/skills/{id}`
+
+- Custom skills: partial update (status `active` | `disabled`, etc.). Adding permissions requires grant authority.
+- Built-in skills: only `status` may be changed.
+- Stage, status or permission changes that would break an attached **active** agent are rejected with 409.
+- Returns `{"skill": SkillView}`.
+
+### Teams
+
+#### `POST /api/admin/agent/control-plane/teams`
+
+```json
+{
+  "key": "optional", "name": "Research pod", "description": "…", "goal": "…",
+  "orchestration_mode": "sequential",
+  "permissions": ["ai:memory.read", "ai:draft.create"],
+  "guardrails": { "require_human_approval": true, "allowed_channels": [], "max_actions_per_day": 10 },
+  "members": [
+    { "agent_id": "uuid", "role": "researcher", "stage": "research", "handoff_rule": "optional" }
+  ],
+  "workflow_id": "optional-uuid", "add_to_workflow": true,
+  "block_stage": "research", "block_label": "…", "change_note": "…"
+}
+```
+
+Members must reference existing, non-archived agents, each at most once, each with a valid stage. Creates a draft team; waiving human approval requires super admin. Returns `{"team": TeamView, "workflow": WorkflowView | null, "block": Block | null}`.
+
+#### `PATCH /api/admin/agent/control-plane/teams/{id}`
+
+Partial update; `members` replaces the full member list. Active teams are re-validated as if being activated. Returns `{"team": TeamView}`.
+
+#### `POST /api/admin/agent/control-plane/teams/{id}/status`
+
+Same status body and transitions as agents. Activation requires at least one member, all members active, at least one effective permission, and every member having a satisfied skill inside the ceiling. Returns `{"team": TeamView}`.
+
+### Workflows
+
+#### `POST /api/admin/agent/control-plane/workflows`
+
+```json
+{
+  "name": "Research brief", "key": "optional", "description": "…",
+  "start_canonical": true,
+  "blocks": [
+    { "id": "optional-block-id", "type": "stage", "stage": "research", "label": "04 Research", "note": "…" },
+    { "id": "blk-analyst", "type": "agent", "stage": "research", "agent_id": "uuid", "approval_gate": false, "on_failure": "stop" },
+    { "id": "gate-review", "type": "gate", "stage": "approve", "label": "Human review", "approval_gate": true }
+  ],
+  "change_note": "Initial version"
+}
+```
+
+- Block types: `stage`, `agent`, `team`, `gate`. `on_failure` ∈ `stop | continue | escalate` (default `stop`).
+- Agent/team blocks created without an explicit `approval_gate` default to requiring one on the `execute` stage.
+- If `blocks` is omitted and `start_canonical` is not `false`, the workflow starts with the canonical 11 stage blocks.
+- `201 Created` → `{"workflow": WorkflowView}`.
+
+#### `PATCH /api/admin/agent/control-plane/workflows/{id}`
+
+Saves a new version (`name`, `description`, `blocks`, `change_note`). A published workflow moves to `draft` while keeping `published_version`. Returns `{"workflow": WorkflowView}`.
+
+#### `POST /api/admin/agent/control-plane/workflows/{id}/blocks`
+
+Adds one block (same block fields plus optional `position`, `change_note`). Creates a new draft version. Returns `{"workflow": WorkflowView, "block": Block}`.
+
+#### `POST /api/admin/agent/control-plane/workflows/{id}/publish`
+
+Publishes the current version if there are no blocking issues. Blocking issues return `409 {"error": "Workflow has blocking issues and cannot be published", "issues": [...]}`. Publishing an already-published current version returns `{"workflow": …, "unchanged": true}`.
+
+### `POST /api/admin/agent/control-plane/authorize`
+
+Pure, explainable decision endpoint (no side effects). Any subset of the targeting fields may be supplied:
+
+```json
+{
+  "agent_id": "uuid", "team_id": "uuid",
+  "skill_key": "web.research", "permission": "ai:research.web",
+  "stage": "research", "channel": "slack", "action_type": "send_message"
+}
+```
+
+Response (`AuthorizationDecision`):
+
+```jsonc
+{
+  "allowed": true, "decision": "allow",
+  "reasons": [],
+  "checks": [{ "name": "agent_status", "passed": true, "detail": "Agent Analyst is active" }],
+  "agent_id": "uuid", "agent_name": "Analyst", "team_id": null, "team_name": "",
+  "effective_permissions": ["ai:memory.read", "ai:memory.write", "ai:research.web"],
+  "effective_skills": ["memory.recall", "web.research", "memory.capture"],
+  "approval_required": false,
+  "autonomy": "draft_only",
+  "guardrails": { "require_human_approval": true, "allowed_channels": [], "max_actions_per_day": 10 },
+  "policy_version": "moorctl-policy-v1",
+  "note": "Control-plane decision only. …"
+}
+```
+
+## Runtime
+
+### `POST /api/admin/agent/run`
+
+Requires `agent:/operations`.
+
+```json
+{
+  "agent_id": "uuid",
+  "team_id": "optional-uuid",
+  "prompt": "Remember that my preferred currency is EUR.",
+  "session_id": "console",
+  "max_iterations": 6
+}
+```
+
+`200 OK`
+
+```jsonc
+{
+  "trace_id": "uuid", "status": "succeeded",
+  "agent_id": "uuid", "agent_key": "research-analyst", "agent_name": "Analyst",
+  "team_id": "uuid", "team_name": "Research pod",
+  "session_id": "console",
+  "response": "Done. Stored fact \"preferred_currency\".",
+  "model": "gpt-4o-mini", "provider": "openai-compatible",
+  "autonomy": "draft_only", "approval_required": false,
+  "effective_permissions": ["ai:memory.read", "ai:memory.write", "ai:research.web"],
+  "effective_skills": ["memory.recall", "web.research", "memory.capture"],
+  "iterations": 2,
+  "tool_calls": [
+    { "name": "store_memory", "arguments": "{\"key\":\"preferred_currency\",\"value\":\"EUR\"}",
+      "result_preview": "Stored fact \"preferred_currency\".", "ok": true, "duration_ms": 2 }
+  ],
+  "tokens_in": 1000, "tokens_out": 90, "cost_usd": 0.000204, "duration_ms": 820
+}
+```
+
+Error responses:
+
+| Status | Meaning |
+| --- | --- |
+| `400` | Invalid JSON/UUID, empty or oversized prompt, invalid session id or iteration count. |
+| `403` | Control-plane authorization denied. Body: `{"error": "agent is not authorized to run", "reasons": [...], "decision": AuthorizationDecision}`. |
+| `502` | The model provider request failed. The trace is marked failed. |
+| `503` | No model provider configured (for `api.openai.com` a key is required; keyless local endpoints are allowed). |
+| `422` | The agent reached the maximum number of reasoning steps without a final answer. |
+| `408` | The run was cancelled or timed out. |
+
+## Telemetry, traces, memory and audit
+
+### `GET /api/admin/agent/operations?hours=24&agent_id=<uuid>`
+
+Requires `agent:/operations` or `agent:/runs`. `hours` ∈ 1–720 (default 24).
+
+```jsonc
+{
+  "generated_at": "…", "hours": 24, "agent_id": "optional uuid",
+  "service": { "name": "moorctl", "version": "0.1.0", "uptime_seconds": 123 },
+  "runtime": { /* runtime identity */ },
+  "traces": { "total": 5, "succeeded": 5, "failed": 0, "running": 0, "avg_duration_ms": 650, "total_tokens": 5100, "total_cost_usd": 0.00102 },
+  "kinds": [{ "kind": "agent.run", "total": 5, "failed": 0, "running": 0, "avg_duration_ms": 650 }],
+  "stages": [{ "stage": "model_call", "spans": 10, "failed": 0, "avg_duration_ms": 310 }],
+  "models": [{ "provider": "openai-compatible", "model": "gpt-4o-mini", "calls": 10, "failed": 0, "tokens_in": 900, "tokens_out": 120, "cost_usd": 0.0002, "avg_duration_ms": 310 }],
+  "tools": [{ "tool_name": "store_memory", "calls": 1, "failed": 0, "avg_duration_ms": 2 }],
+  "sessions": { "sessions": 1, "turns": 4, "tokens": 24, "last_turn_at": "…" },
+  "recent_turns": [{ "id": "…", "agent_id": "…", "agent_name": "Analyst", "session_id": "console", "role": "user", "content_preview": "…", "token_count": 0, "created_at": "…" }],
+  "cost_note": "Cost values are list-price estimates for common hosted models. Local or unknown models are estimated at zero."
+}
+```
+
+### `GET /api/admin/agent/traces?limit=20&status=&kind=&agent_id=`
+
+Returns `{"traces": [TraceSummary]}` ordered newest first. `limit` ∈ 1–100. Each summary includes `trace_id`, `kind`, `status`, `agent_id`, `agent_name`, `team_id`, `team_name`, `model`, `prompt_version`, `started_at`, `finished_at`, `duration_ms`, `total_tokens`, `total_cost_usd`, `error`.
+
+### `GET /api/admin/agent/traces/{traceId}`
+
+Returns `{"trace": TraceDetail, "spans": [TraceSpan]}`. `TraceDetail` adds `input` and `output`. Spans include `id`, `stage`, `name`, `status`, `started_at`, `duration_ms`, `model`, `prompt_version`, `tool_name`, `tool_args`, `input`, `output`, `tokens_in`, `tokens_out`, `cost_usd`, `error`.
+
+### `GET /api/admin/agent/memories?agent_id=<uuid>&q=&limit=50`
+
+Returns `{"facts": [{ "id", "agent_id", "key", "content", "created_at", "updated_at" }]}`. `q` performs a keyword search (max 200 characters).
+
+### `GET /api/admin/agent/audit?limit=50`
+
+Requires `agent:/operations` or `agent:/audit`. Returns `{"entries": [{ "id", "actor_user_id", "actor_email", "action", "target_type", "target_id", "before", "after", "reason", "created_at" }]}` newest first (limit 1–200).
+
+## Operators (super admin only)
+
+### `GET /api/admin/operators`
+
+Returns `{"operators": [UserView]}` with each operator's effective console permissions.
+
+### `POST /api/admin/operators`
+
+```json
+{
+  "email": "policies@example.com", "first_name": "Polly", "last_name": "Policy",
+  "password": "at-least-8-chars",
+  "is_super_admin": false,
+  "console_permissions": ["agent:/policies"]
+}
+```
+
+Super admins implicitly receive all tabs. `201 Created` → `{"operator": UserView}`. Duplicate email → 409; invalid tab or weak password → 400.
+
+### `PATCH /api/admin/operators/{id}`
+
+Partial update: `first_name`, `last_name`, `password`, `is_active`, `console_permissions`. You cannot deactivate yourself, and the last active super admin cannot be deactivated. Returns `{"operator": UserView}`.
+
+### `DELETE /api/admin/operators/{id}`
+
+You cannot delete yourself or the last active super admin. Returns `{"ok": true}`.
+
+## Catalog reference
+
+- **Stages**: `listen`, `identify`, `classify`, `research`, `match`, `value`, `draft`, `validate`, `approve`, `execute`, `learn`.
+- **AI permissions**: `ai:memory.read`, `ai:memory.write`, `ai:research.web`, `ai:data.read`, `ai:data.write`, `ai:analytics.read`, `ai:draft.create`, `ai:message.send`, `ai:content.publish`, `ai:workflow.execute`, `ai:config.manage`.
+- **Autonomy**: `suggest`, `draft_only`, `execute_with_approval`, `execute_auto`.
+- **Orchestration modes**: `sequential`, `parallel`, `router`, `review`.
+- **Block types**: `stage`, `agent`, `team`, `gate`.
+- **Channels**: `email`, `chat`, `slack`, `sms`, `social`, `webhook`, `system`.
+- **Action types**: `send_message`, `email_send`, `content_publish`, `webhook_call`.
+
+## curl walkthrough
+
+```bash
+API=http://localhost:8080/api
+
+TOKEN=$(curl -s -X POST $API/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"admin@moorctl.local","password":"moorctl-dev-password"}' | jq -r .token)
+
+# Overview
+curl -s $API/admin/agent/control-plane -H "Authorization: Bearer $TOKEN" | jq '.agents[].name'
+
+# Create a draft agent
+curl -s -X POST $API/admin/agent/control-plane/agents -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{
+    "name": "Scout", "skills": ["memory.recall"], "permissions": ["ai:memory.read"]
+  }' | jq '.agent | {id, key, status}'
+
+# Permission simulator
+curl -s -X POST $API/admin/agent/control-plane/authorize -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"agent_id":"<agent-uuid>","skill_key":"memory.recall","stage":"research"}' | jq '{allowed, decision, reasons}'
+```
