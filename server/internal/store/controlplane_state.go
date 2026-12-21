@@ -266,9 +266,13 @@ func cpNormalizeStoredPermissions(in []string) []string {
 
 // LoadCPSkills loads all skills ordered by stage pipeline position then key.
 func LoadCPSkills(ctx context.Context, q CPDB) ([]CPSkill, error) {
+	org, err := OrgIDFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := q.QueryContext(ctx, `SELECT id, key, name, description, category, stage, risk_level,
 		required_permissions, tool_names, external_side_effect, requires_approval, builtin, status, created_at, updated_at
-		FROM agent_skills`)
+		FROM agent_skills WHERE org_id = $1`, org)
 	if err != nil {
 		return nil, err
 	}
@@ -312,9 +316,13 @@ func cpSkillLess(a, b CPSkill) bool {
 
 // LoadCPAgents loads all agent definitions.
 func LoadCPAgents(ctx context.Context, q CPDB) ([]CPAgent, error) {
+	org, err := OrgIDFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := q.QueryContext(ctx, `SELECT id, key, name, description, role, instructions, model, status, autonomy,
 		permissions, skills, guardrails, created_by::text, updated_by::text, created_at, updated_at
-		FROM agent_definitions ORDER BY lower(name), id`)
+		FROM agent_definitions WHERE org_id = $1 ORDER BY lower(name), id`, org)
 	if err != nil {
 		return nil, err
 	}
@@ -341,9 +349,13 @@ func LoadCPAgents(ctx context.Context, q CPDB) ([]CPAgent, error) {
 
 // LoadCPTeams loads all teams with their members.
 func LoadCPTeams(ctx context.Context, q CPDB) ([]CPTeam, error) {
+	org, err := OrgIDFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := q.QueryContext(ctx, `SELECT id, key, name, description, goal, orchestration_mode, status,
 		permissions, guardrails, created_by::text, updated_by::text, created_at, updated_at
-		FROM agent_teams ORDER BY lower(name), id`)
+		FROM agent_teams WHERE org_id = $1 ORDER BY lower(name), id`, org)
 	if err != nil {
 		return nil, err
 	}
@@ -372,7 +384,7 @@ func LoadCPTeams(ctx context.Context, q CPDB) ([]CPTeam, error) {
 	}
 	rows.Close()
 	memberRows, err := q.QueryContext(ctx, `SELECT id, team_id, agent_id, role, stage, handoff_rule, position
-		FROM agent_team_members ORDER BY team_id, position, created_at`)
+		FROM agent_team_members WHERE org_id = $1 ORDER BY team_id, position, created_at`, org)
 	if err != nil {
 		return nil, err
 	}
@@ -392,9 +404,13 @@ func LoadCPTeams(ctx context.Context, q CPDB) ([]CPTeam, error) {
 
 // LoadCPWorkflows loads all workflows with version history.
 func LoadCPWorkflows(ctx context.Context, q CPDB) ([]CPWorkflow, error) {
+	org, err := OrgIDFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := q.QueryContext(ctx, `SELECT id, key, name, description, status, builtin, version, published_version,
 		blocks, created_at, updated_at
-		FROM agent_workflows ORDER BY builtin DESC, lower(name), id`)
+		FROM agent_workflows WHERE org_id = $1 ORDER BY builtin DESC, lower(name), id`, org)
 	if err != nil {
 		return nil, err
 	}
@@ -435,7 +451,8 @@ func LoadCPWorkflows(ctx context.Context, q CPDB) ([]CPWorkflow, error) {
 		v.change_note, v.created_by::text, COALESCE(u.email, ''), v.created_at
 		FROM agent_workflow_versions v
 		LEFT JOIN admin_users u ON u.id = v.created_by
-		ORDER BY v.workflow_id, v.version DESC`)
+		WHERE v.org_id = $1
+		ORDER BY v.workflow_id, v.version DESC`, org)
 	if err != nil {
 		return nil, err
 	}
@@ -459,11 +476,15 @@ func LoadCPWorkflows(ctx context.Context, q CPDB) ([]CPWorkflow, error) {
 // LockCPWorkflow loads one workflow inside the caller's transaction and locks
 // the row for update.
 func LockCPWorkflow(ctx context.Context, q CPDB, workflowID string) (CPWorkflow, error) {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return CPWorkflow{}, oerr
+	}
 	var wf CPWorkflow
 	var published sql.NullInt32
 	var blocksRaw []byte
 	err := q.QueryRowContext(ctx, `SELECT id, key, name, description, status, builtin, version, published_version,
-		blocks, created_at, updated_at FROM agent_workflows WHERE id=$1 FOR UPDATE`, workflowID).
+		blocks, created_at, updated_at FROM agent_workflows WHERE id=$1 AND org_id=$2 FOR UPDATE`, workflowID, org).
 		Scan(&wf.ID, &wf.Key, &wf.Name, &wf.Description, &wf.Status, &wf.Builtin, &wf.Version, &published,
 			&blocksRaw, &wf.CreatedAt, &wf.UpdatedAt)
 	if err != nil {

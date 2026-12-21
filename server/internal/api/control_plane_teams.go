@@ -69,11 +69,16 @@ func (s *Server) handleCPCreateTeam(w http.ResponseWriter, r *http.Request) {
 	team.Key = key
 	permsJSON, _ := json.Marshal(team.Permissions)
 	guardJSON, _ := json.Marshal(team.Guardrails)
+	org, oerr := store.OrgIDFrom(ctx)
+	if oerr != nil {
+		writeCPError(w, oerr)
+		return
+	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO agent_teams
-		(key, name, description, goal, orchestration_mode, status, permissions, guardrails, created_by, updated_by, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$9,$10,$10) RETURNING id::text, created_at, updated_at`,
+		(org_id, key, name, description, goal, orchestration_mode, status, permissions, guardrails, created_by, updated_by, created_at, updated_at)
+		VALUES ($11,$1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$9,$10,$10) RETURNING id::text, created_at, updated_at`,
 		team.Key, team.Name, team.Description, team.Goal, team.OrchestrationMode, team.Status,
-		string(permsJSON), string(guardJSON), claims.UserID, now).Scan(&team.ID, &team.CreatedAt, &team.UpdatedAt)
+		string(permsJSON), string(guardJSON), claims.UserID, now, org).Scan(&team.ID, &team.CreatedAt, &team.UpdatedAt)
 	if err != nil {
 		writeCPError(w, cpMapUniqueErr(err, "A team with this key already exists"))
 		return
@@ -378,10 +383,15 @@ func (s *Server) handleCPCreateWorkflow(w http.ResponseWriter, r *http.Request) 
 	}
 	wf.Key = key
 	blocksJSON, _ := json.Marshal(wf.Blocks)
+	org, oerr := store.OrgIDFrom(ctx)
+	if oerr != nil {
+		writeCPError(w, oerr)
+		return
+	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO agent_workflows
-		(key, name, description, status, builtin, version, blocks, created_by, updated_by)
-		VALUES ($1,$2,$3,'draft',FALSE,1,$4::jsonb,$5,$5) RETURNING id::text, created_at, updated_at`,
-		wf.Key, wf.Name, wf.Description, string(blocksJSON), claims.UserID).Scan(&wf.ID, &wf.CreatedAt, &wf.UpdatedAt)
+		(org_id, key, name, description, status, builtin, version, blocks, created_by, updated_by)
+		VALUES ($6,$1,$2,$3,'draft',FALSE,1,$4::jsonb,$5,$5) RETURNING id::text, created_at, updated_at`,
+		wf.Key, wf.Name, wf.Description, string(blocksJSON), claims.UserID, org).Scan(&wf.ID, &wf.CreatedAt, &wf.UpdatedAt)
 	if err != nil {
 		writeCPError(w, cpMapUniqueErr(err, "A workflow with this key already exists"))
 		return
@@ -390,9 +400,9 @@ func (s *Server) handleCPCreateWorkflow(w http.ResponseWriter, r *http.Request) 
 		changeNote = "Initial version"
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_workflow_versions
-		(workflow_id, version, name, description, blocks, status, change_note, created_by)
-		VALUES ($1,1,$2,$3,$4::jsonb,'draft',$5,$6)`,
-		wf.ID, wf.Name, wf.Description, string(blocksJSON), changeNote, claims.UserID); err != nil {
+		(org_id, workflow_id, version, name, description, blocks, status, change_note, created_by)
+		VALUES ($7,$1,1,$2,$3,$4::jsonb,'draft',$5,$6)`,
+		wf.ID, wf.Name, wf.Description, string(blocksJSON), changeNote, claims.UserID, org); err != nil {
 		writeCPError(w, err)
 		return
 	}
@@ -485,10 +495,15 @@ func (s *Server) handleCPUpdateWorkflow(w http.ResponseWriter, r *http.Request) 
 	if changeNote == "" {
 		changeNote = fmt.Sprintf("Saved version %d", next.Version)
 	}
+	org, oerr := store.OrgIDFrom(ctx)
+	if oerr != nil {
+		writeCPError(w, oerr)
+		return
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_workflow_versions
-		(workflow_id, version, name, description, blocks, status, change_note, created_by)
-		VALUES ($1,$2,$3,$4,$5::jsonb,'draft',$6,$7)`,
-		id, next.Version, next.Name, next.Description, string(blocksJSON), changeNote, claims.UserID); err != nil {
+		(org_id, workflow_id, version, name, description, blocks, status, change_note, created_by)
+		VALUES ($8,$1,$2,$3,$4,$5::jsonb,'draft',$6,$7)`,
+		id, next.Version, next.Name, next.Description, string(blocksJSON), changeNote, claims.UserID, org); err != nil {
 		writeCPError(w, err)
 		return
 	}

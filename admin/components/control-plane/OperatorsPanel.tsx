@@ -131,7 +131,7 @@ export function OperatorsPanel({ overview }: Props) {
   return (
     <Panel
       title="Operators"
-      subtitle="Super-admin only. Delegated operators receive only the console tabs you grant them, and they can never grant AI permissions beyond those tabs."
+      subtitle="Organization members. Super-admin only. Delegated operators receive only the console tabs you grant them, and they can never grant AI permissions beyond those tabs. Adding an email that already has a moorCtlr account requires that account's current password."
       right={
         <Toolbar>
           <Badge><Users size={11} /> {operators.length} operators</Badge>
@@ -160,7 +160,7 @@ export function OperatorsPanel({ overview }: Props) {
             <Field label="Last name">
               <TextInput value={lastName} maxLength={80} onChange={e => setLastName(e.target.value)} placeholder="Lovelace" />
             </Field>
-            <Field label={editing ? "New password" : "Password"} required={!editing} hint={editing ? "Leave blank to keep the current password. Minimum 8 characters." : "Minimum 8 characters."}>
+            <Field label={editing ? "New password" : "Password"} required={!editing} hint={editing ? "Leave blank to keep the current password. Minimum 8 characters." : "Minimum 8 characters. For an existing moorCtlr account, enter its current password to add it to this organization."}>
               <TextInput value={password} type="password" maxLength={200} autoComplete="new-password" onChange={e => setPassword(e.target.value)} placeholder={editing ? "unchanged" : "••••••••"} />
             </Field>
             <Field label="Super admin" hint="Super admins implicitly hold every console tab and every AI permission grant.">

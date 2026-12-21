@@ -58,6 +58,7 @@ func (s *Server) Router() http.Handler {
 
 	r.HandleFunc("/api/health", s.handleHealth).Methods(http.MethodGet)
 	r.HandleFunc("/api/auth/login", s.handleLogin).Methods(http.MethodPost)
+	r.HandleFunc("/api/auth/signup", s.handleSignup).Methods(http.MethodPost)
 
 	api := r.PathPrefix("/api").Subrouter()
 	api.Use(s.middlewareAuth)
@@ -70,6 +71,10 @@ func (s *Server) Router() http.Handler {
 
 	api.HandleFunc("/auth/me", s.handleMe).Methods(http.MethodGet)
 	api.HandleFunc("/auth/logout", s.handleLogout).Methods(http.MethodPost)
+	api.HandleFunc("/auth/switch-org", s.handleSwitchOrg).Methods(http.MethodPost)
+	api.HandleFunc("/orgs", s.handleListOrgs).Methods(http.MethodGet)
+	api.HandleFunc("/orgs", s.handleCreateOrg).Methods(http.MethodPost)
+	api.HandleFunc("/orgs/{id}", s.handleUpdateOrg).Methods(http.MethodPatch)
 
 	// Control plane read and write surface.
 	api.HandleFunc("/admin/agent/control-plane",
@@ -152,9 +157,11 @@ const ctxKeyAuth ctxKey = iota
 
 // authContext is the per-request authenticated operator snapshot.
 type authContext struct {
-	claims *auth.Claims
-	user   *store.AdminUser
-	eff    access.Effective
+	claims     *auth.Claims
+	user       *store.AdminUser
+	eff        access.Effective
+	orgID      uuid.UUID
+	membership *store.OrgMembership
 }
 
 func authFrom(ctx context.Context) *authContext {
@@ -176,7 +183,26 @@ func (s *Server) middlewareAuth(next http.Handler) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "invalid or expired session")
 			return
 		}
-		user, err := s.st.GetUserByID(r.Context(), claims.UserID)
+		orgID := claims.OrgID
+		if orgID == uuid.Nil {
+			// Tokens minted before multi-tenancy fall back to the first active
+			// organization the account belongs to.
+			if orgs, oerr := s.st.ListOrgsForUser(r.Context(), claims.UserID); oerr == nil {
+				for _, m := range orgs {
+					if m.IsActive {
+						if parsed, perr := uuid.Parse(m.Org.ID); perr == nil {
+							orgID = parsed
+							break
+						}
+					}
+				}
+			}
+		}
+		if orgID == uuid.Nil {
+			writeErr(w, http.StatusUnauthorized, "no active organization membership")
+			return
+		}
+		user, err := s.st.GetUserForOrg(r.Context(), orgID, claims.UserID)
 		if err != nil {
 			writeErr(w, http.StatusUnauthorized, "invalid or expired session")
 			return
@@ -186,7 +212,14 @@ func (s *Server) middlewareAuth(next http.Handler) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "account is inactive")
 			return
 		}
-		ctx := context.WithValue(r.Context(), ctxKeyAuth, &authContext{claims: claims, user: user, eff: eff})
+		membership, err := s.st.GetOrgMembership(r.Context(), orgID, claims.UserID)
+		if err != nil || !membership.IsActive {
+			writeErr(w, http.StatusUnauthorized, "organization membership is inactive")
+			return
+		}
+		claims.OrgID = orgID
+		ctx := store.WithOrg(r.Context(), orgID)
+		ctx = context.WithValue(ctx, ctxKeyAuth, &authContext{claims: claims, user: user, eff: eff, orgID: orgID, membership: membership})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

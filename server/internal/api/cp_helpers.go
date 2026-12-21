@@ -699,9 +699,13 @@ func cpTeamBlockStage(t store.CPTeam, requested *string, state *store.CPState) (
 }
 
 func cpInsertTeamMembers(ctx context.Context, q store.CPDB, teamID string, members []store.CPTeamMember) error {
+	org, err := store.OrgIDFrom(ctx)
+	if err != nil {
+		return err
+	}
 	for i, m := range members {
-		if _, err := q.ExecContext(ctx, `INSERT INTO agent_team_members (team_id, agent_id, role, stage, handoff_rule, position)
-			VALUES ($1,$2,$3,$4,$5,$6)`, teamID, m.AgentID, m.Role, m.Stage, m.HandoffRule, i); err != nil {
+		if _, err := q.ExecContext(ctx, `INSERT INTO agent_team_members (org_id, team_id, agent_id, role, stage, handoff_rule, position)
+			VALUES ($7,$1,$2,$3,$4,$5,$6)`, teamID, m.AgentID, m.Role, m.Stage, m.HandoffRule, i, org); err != nil {
 			return err
 		}
 	}
@@ -923,10 +927,14 @@ func cpAppendBlockTx(ctx context.Context, tx store.CPDB, workflowID string, bloc
 	if note == "" {
 		note = "Added block " + block.ID
 	}
+	org, oerr := store.OrgIDFrom(ctx)
+	if oerr != nil {
+		return store.CPWorkflow{}, store.CPWorkflow{}, block, oerr
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_workflow_versions
-		(workflow_id, version, name, description, blocks, status, change_note, created_by)
-		VALUES ($1,$2,$3,$4,$5::jsonb,'draft',$6,$7)`,
-		before.ID, after.Version, after.Name, after.Description, string(blocksJSON), note, actorID); err != nil {
+		(org_id, workflow_id, version, name, description, blocks, status, change_note, created_by)
+		VALUES ($8,$1,$2,$3,$4,$5::jsonb,'draft',$6,$7)`,
+		before.ID, after.Version, after.Name, after.Description, string(blocksJSON), note, actorID, org); err != nil {
 		return store.CPWorkflow{}, store.CPWorkflow{}, block, err
 	}
 	return before, after, block, nil
@@ -974,10 +982,14 @@ func cpNormalizeKey(raw, fallback string) (string, error) {
 }
 
 func cpKeyExists(ctx context.Context, q store.CPDB, table, column, key, excludeID string) (bool, error) {
+	org, err := store.OrgIDFrom(ctx)
+	if err != nil {
+		return false, err
+	}
 	// table and column are compile-time constants supplied by callers only.
-	query := fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE lower(%s) = lower($1) AND ($2 = '' OR id::text <> $2))`, table, column)
+	query := fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE org_id = $3 AND lower(%s) = lower($1) AND ($2 = '' OR id::text <> $2))`, table, column)
 	var exists bool
-	if err := q.QueryRowContext(ctx, query, key, excludeID).Scan(&exists); err != nil {
+	if err := q.QueryRowContext(ctx, query, key, excludeID, org).Scan(&exists); err != nil {
 		return false, err
 	}
 	return exists, nil

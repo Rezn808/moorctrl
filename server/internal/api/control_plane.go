@@ -35,6 +35,9 @@ func cpSecurityRules() []string {
 type cpOperator struct {
 	UserID                 string   `json:"user_id"`
 	Email                  string   `json:"email"`
+	OrgID                  string   `json:"org_id"`
+	OrgName                string   `json:"org_name"`
+	OrgSlug                string   `json:"org_slug"`
 	IsSuperAdmin           bool     `json:"is_super_admin"`
 	CanMutate              bool     `json:"can_mutate"`
 	ConsolePermissions     []string `json:"console_permissions"`
@@ -44,10 +47,15 @@ type cpOperator struct {
 func operatorFor(actx *authContext) cpOperator {
 	op := cpOperator{
 		UserID: actx.eff.UserID, Email: actx.eff.Email,
+		OrgID:                  actx.orgID.String(),
 		IsSuperAdmin:           actx.eff.IsSuperAdmin,
 		CanMutate:              actx.eff.CanMutateControlPlane(),
 		ConsolePermissions:     append([]string{}, actx.eff.Permissions...),
 		GrantableAIPermissions: []string{},
+	}
+	if actx.membership != nil {
+		op.OrgName = actx.membership.Org.Name
+		op.OrgSlug = actx.membership.Org.Slug
 	}
 	for _, perm := range controlplane.AIPermissions() {
 		if actx.eff.CanGrantAIPermission(perm.Requires) {

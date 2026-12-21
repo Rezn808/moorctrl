@@ -42,9 +42,10 @@ func operatorPayload(user *store.AdminUser) userViewPayload {
 	return userView(user, effectiveFor(user))
 }
 
-// handleListOperators lists every operator account (super admin only).
+// handleListOperators lists the members of the current organization (super admin only).
 func (s *Server) handleListOperators(w http.ResponseWriter, r *http.Request) {
-	users, err := s.st.ListUsers(r.Context())
+	actx := authFrom(r.Context())
+	users, err := s.st.ListOrgMembers(r.Context(), actx.orgID)
 	if err != nil {
 		writeCPError(w, err)
 		return
@@ -56,7 +57,10 @@ func (s *Server) handleListOperators(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, map[string]any{"operators": out})
 }
 
-// handleCreateOperator creates a delegated or super-admin operator account.
+// handleCreateOperator adds a member to the current organization. A new email
+// creates a global account with the supplied password; an existing account is
+// attached only when the supplied password matches that account, so an org
+// admin cannot claim someone else's identity.
 func (s *Server) handleCreateOperator(w http.ResponseWriter, r *http.Request) {
 	actx := authFrom(r.Context())
 	var req struct {
@@ -88,17 +92,50 @@ func (s *Server) handleCreateOperator(w http.ResponseWriter, r *http.Request) {
 		}
 		perms = normalized
 	}
-	hash, err := auth.HashPassword(req.Password)
-	if err != nil {
+
+	var userID uuid.UUID
+	existing, gerr := s.st.GetUserByEmail(r.Context(), email)
+	switch {
+	case gerr == nil:
+		if !existing.IsActive {
+			writeCPError(w, cpConflict("An account with this email exists but is inactive"))
+			return
+		}
+		if !auth.CheckPassword(existing.PasswordHash, req.Password) {
+			writeCPError(w, cpConflict("An account with this email already exists; enter that account's password to add it to this organization"))
+			return
+		}
+		userID, _ = uuid.Parse(existing.ID)
+	case errors.Is(gerr, store.ErrNotFound):
+		hash, err := auth.HashPassword(req.Password)
+		if err != nil {
+			writeCPError(w, err)
+			return
+		}
+		created, err := s.st.CreateUserAccount(r.Context(), email, hash, firstName, lastName)
+		if err != nil {
+			if errors.Is(err, store.ErrEmailExists) {
+				writeCPError(w, cpConflict("An account with this email already exists"))
+				return
+			}
+			writeCPError(w, err)
+			return
+		}
+		userID, _ = uuid.Parse(created.ID)
+	default:
+		writeCPError(w, gerr)
+		return
+	}
+	if err := s.st.AddOrgMembership(r.Context(), actx.orgID, userID, req.IsSuperAdmin, perms, true); err != nil {
+		if errors.Is(err, store.ErrAlreadyMember) {
+			writeCPError(w, cpConflict("This account is already a member of the organization"))
+			return
+		}
 		writeCPError(w, err)
 		return
 	}
-	user, err := s.st.CreateUser(r.Context(), email, hash, firstName, lastName, req.IsSuperAdmin, perms)
+	user, err := s.st.GetUserForOrg(r.Context(), actx.orgID, userID)
 	if err != nil {
-		if errors.Is(err, store.ErrEmailExists) {
-			writeCPError(w, cpConflict("An operator with this email already exists"))
-			return
-		}
 		writeCPError(w, err)
 		return
 	}
@@ -106,7 +143,8 @@ func (s *Server) handleCreateOperator(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"operator": operatorPayload(user)})
 }
 
-// handleUpdateOperator updates names, password, active state or console tabs.
+// handleUpdateOperator updates an organization member's name, password,
+// active state or console tabs.
 func (s *Server) handleUpdateOperator(w http.ResponseWriter, r *http.Request) {
 	actx := authFrom(r.Context())
 	id, ok := cpPathUUID(w, r, "id")
@@ -128,7 +166,7 @@ func (s *Server) handleUpdateOperator(w http.ResponseWriter, r *http.Request) {
 		writeCPError(w, cpBadRequest("Invalid id"))
 		return
 	}
-	target, err := s.st.GetUserByID(r.Context(), targetID)
+	target, err := s.st.GetUserForOrg(r.Context(), actx.orgID, targetID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeCPError(w, cpNotFound("Operator not found"))
@@ -160,7 +198,7 @@ func (s *Server) handleUpdateOperator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if target.IsSuperAdmin && target.IsActive && !nextActive {
-		others, err := s.st.CountActiveSuperAdmins(r.Context(), targetID)
+		others, err := s.st.CountActiveSuperAdmins(r.Context(), actx.orgID, targetID)
 		if err != nil {
 			writeCPError(w, err)
 			return
@@ -192,7 +230,7 @@ func (s *Server) handleUpdateOperator(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.IsActive != nil || req.ConsolePermissions != nil {
-		if err := s.st.UpdateUserAccess(r.Context(), targetID, nextActive, nextPerms); err != nil {
+		if err := s.st.UpdateOrgMembership(r.Context(), actx.orgID, targetID, nextActive, target.IsSuperAdmin, nextPerms); err != nil {
 			writeCPError(w, err)
 			return
 		}
@@ -212,7 +250,7 @@ func (s *Server) handleUpdateOperator(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	updated, err := s.st.GetUserByID(r.Context(), targetID)
+	updated, err := s.st.GetUserForOrg(r.Context(), actx.orgID, targetID)
 	if err != nil {
 		writeCPError(w, err)
 		return
@@ -222,7 +260,7 @@ func (s *Server) handleUpdateOperator(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, map[string]any{"operator": after})
 }
 
-// handleDeleteOperator removes an operator account (super admin only).
+// handleDeleteOperator removes a member from the current organization (super admin only).
 func (s *Server) handleDeleteOperator(w http.ResponseWriter, r *http.Request) {
 	actx := authFrom(r.Context())
 	id, ok := cpPathUUID(w, r, "id")
@@ -234,11 +272,11 @@ func (s *Server) handleDeleteOperator(w http.ResponseWriter, r *http.Request) {
 		writeCPError(w, cpBadRequest("Invalid id"))
 		return
 	}
-	if targetID.String() == actx.user.ID {
+	if targetID == actx.claims.UserID {
 		writeCPError(w, cpBadRequest("You cannot delete your own account"))
 		return
 	}
-	target, err := s.st.GetUserByID(r.Context(), targetID)
+	target, err := s.st.GetUserForOrg(r.Context(), actx.orgID, targetID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeCPError(w, cpNotFound("Operator not found"))
@@ -248,7 +286,7 @@ func (s *Server) handleDeleteOperator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if target.IsSuperAdmin && target.IsActive {
-		others, err := s.st.CountActiveSuperAdmins(r.Context(), targetID)
+		others, err := s.st.CountActiveSuperAdmins(r.Context(), actx.orgID, targetID)
 		if err != nil {
 			writeCPError(w, err)
 			return
@@ -258,7 +296,7 @@ func (s *Server) handleDeleteOperator(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.st.DeleteUser(r.Context(), targetID); err != nil {
+	if err := s.st.RemoveOrgMembership(r.Context(), actx.orgID, targetID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeCPError(w, cpNotFound("Operator not found"))
 			return

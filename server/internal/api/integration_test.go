@@ -220,11 +220,12 @@ func newTestEnv(t *testing.T) *testEnv {
 	if _, err := st.CreateUser(ctx, "admin@moorctl.test", hash, "Super", "Admin", true, access.AllKeys()); err != nil {
 		t.Fatalf("create admin: %v", err)
 	}
-	if seeded, err := st.SeedDemo(ctx); err != nil || !seeded {
+	demoCtx := store.WithOrg(ctx, store.DefaultOrgID)
+	if seeded, err := st.SeedDemo(demoCtx); err != nil || !seeded {
 		t.Fatalf("seed demo: seeded=%v err=%v", seeded, err)
 	}
 	// Seeding again must be a no-op.
-	if seeded, err := st.SeedDemo(ctx); err != nil || seeded {
+	if seeded, err := st.SeedDemo(demoCtx); err != nil || seeded {
 		t.Fatalf("demo seed must be idempotent: seeded=%v err=%v", seeded, err)
 	}
 

@@ -32,8 +32,12 @@ type MemoryFactView struct {
 
 // AppendTurn records one conversation turn for an agent session.
 func (s *Store) AppendTurn(ctx context.Context, agentID uuid.UUID, sessionID, role, content string, tokenCount int) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO agent_turns (agent_id, session_id, role, content, token_count)
-		VALUES ($1,$2,$3,$4,$5)`, agentID, sessionID, role, content, tokenCount)
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return oerr
+	}
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO agent_turns (org_id, agent_id, session_id, role, content, token_count)
+		VALUES ($1,$2,$3,$4,$5,$6)`, org, agentID, sessionID, role, content, tokenCount)
 	return err
 }
 
@@ -43,15 +47,19 @@ func (s *Store) RecentTurns(ctx context.Context, agentID uuid.UUID, sessionID st
 	if limit <= 0 || limit > 100 {
 		limit = 12
 	}
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT role, content, token_count, created_at
 		FROM (
 			SELECT role, content, token_count, created_at, id
 			FROM agent_turns
-			WHERE agent_id = $1 AND session_id = $2
+			WHERE org_id = $4 AND agent_id = $1 AND session_id = $2
 			ORDER BY created_at DESC, id DESC
 			LIMIT $3
 		) recent
-		ORDER BY created_at ASC, id ASC`, agentID, sessionID, limit)
+		ORDER BY created_at ASC, id ASC`, agentID, sessionID, limit, org)
 	if err != nil {
 		return nil, err
 	}
@@ -72,8 +80,12 @@ func (s *Store) ListFacts(ctx context.Context, agentID uuid.UUID, limit int) ([]
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT memory_key, content, updated_at
-		FROM agent_memories WHERE agent_id = $1 ORDER BY updated_at DESC, memory_key LIMIT $2`, agentID, limit)
+		FROM agent_memories WHERE org_id = $3 AND agent_id = $1 ORDER BY updated_at DESC, memory_key LIMIT $2`, agentID, limit, org)
 	if err != nil {
 		return nil, err
 	}
@@ -120,10 +132,14 @@ func (s *Store) SearchFacts(ctx context.Context, agentID uuid.UUID, query string
 	if len(patterns) == 0 {
 		return s.ListFacts(ctx, agentID, limit)
 	}
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT memory_key, content, updated_at
 		FROM agent_memories
-		WHERE agent_id = $1 AND (memory_key ILIKE ANY($2) OR content ILIKE ANY($2))
-		ORDER BY updated_at DESC, memory_key LIMIT $3`, agentID, pq.Array(patterns), limit)
+		WHERE org_id = $4 AND agent_id = $1 AND (memory_key ILIKE ANY($2) OR content ILIKE ANY($2))
+		ORDER BY updated_at DESC, memory_key LIMIT $3`, agentID, pq.Array(patterns), limit, org)
 	if err != nil {
 		return nil, err
 	}
@@ -141,10 +157,14 @@ func (s *Store) SearchFacts(ctx context.Context, agentID uuid.UUID, query string
 
 // UpsertFact stores or replaces one durable fact for an agent.
 func (s *Store) UpsertFact(ctx context.Context, agentID uuid.UUID, key, content string) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO agent_memories (agent_id, memory_key, content)
-		VALUES ($1,$2,$3)
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return oerr
+	}
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO agent_memories (org_id, agent_id, memory_key, content)
+		VALUES ($4,$1,$2,$3)
 		ON CONFLICT (agent_id, memory_key)
-		DO UPDATE SET content = EXCLUDED.content, updated_at = NOW()`, agentID, key, content)
+		DO UPDATE SET content = EXCLUDED.content, updated_at = NOW()`, agentID, key, content, org)
 	return err
 }
 
@@ -155,11 +175,15 @@ func (s *Store) ListFactsDetailed(ctx context.Context, agentID uuid.UUID, query 
 		limit = 50
 	}
 	patterns := memorySearchPatterns(query)
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT id::text, agent_id::text, memory_key, content, created_at, updated_at
 		FROM agent_memories
-		WHERE agent_id = $1
+		WHERE org_id = $4 AND agent_id = $1
 		  AND (cardinality($2::text[]) = 0 OR memory_key ILIKE ANY($2) OR content ILIKE ANY($2))
-		ORDER BY updated_at DESC, memory_key LIMIT $3`, agentID, pq.Array(patterns), limit)
+		ORDER BY updated_at DESC, memory_key LIMIT $3`, agentID, pq.Array(patterns), limit, org)
 	if err != nil {
 		return nil, err
 	}

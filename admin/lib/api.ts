@@ -55,10 +55,34 @@ export interface User {
   console_permissions: string[];
 }
 
+export interface OrgInfo {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface OrgMembership {
+  id: string;
+  name: string;
+  slug: string;
+  is_super_admin: boolean;
+  is_active: boolean;
+}
+
 export interface LoginResponse {
   token: string;
   expires_at: string;
   user: User;
+  org: OrgInfo;
+  orgs: OrgMembership[];
+}
+
+export interface SignupInput {
+  email: string;
+  password: string;
+  first_name?: string;
+  last_name?: string;
+  org_name: string;
 }
 
 export interface OperatorInput {
@@ -440,6 +464,9 @@ export interface ControlPlaneWorkflowInput {
 export interface ControlPlaneOperator {
   user_id: string;
   email: string;
+  org_id: string;
+  org_name: string;
+  org_slug: string;
   is_super_admin: boolean;
   can_mutate: boolean;
   console_permissions: string[];
@@ -755,10 +782,15 @@ function queryString(params: Record<string, string | number | undefined>): strin
 
 export const adminAPI = {
   // Auth
-  login: (email: string, password: string) =>
-    api.post<LoginResponse>("/auth/login", { email, password }),
-  me: () => api.get<{ user: User }>("/auth/me"),
+  login: (email: string, password: string, orgId?: string) =>
+    api.post<LoginResponse>("/auth/login", orgId ? { email, password, org_id: orgId } : { email, password }),
+  signup: (data: SignupInput) => api.post<LoginResponse>("/auth/signup", data),
+  me: () => api.get<{ user: User; org: OrgInfo; orgs: OrgMembership[] }>("/auth/me"),
   logout: () => api.post<{ ok: boolean }>("/auth/logout"),
+  switchOrg: (orgId: string) => api.post<LoginResponse>("/auth/switch-org", { org_id: orgId }),
+  listOrgs: () => api.get<{ orgs: OrgMembership[]; current_id: string }>("/orgs"),
+  createOrg: (name: string) => api.post<LoginResponse>("/orgs", { name }),
+  updateOrg: (id: string, name: string) => api.patch<{ org: OrgInfo }>(`/orgs/${id}`, { name }),
 
   // Control plane
   getAgentControlPlane: () =>

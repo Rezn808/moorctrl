@@ -27,7 +27,7 @@ func TestPasswordHashing(t *testing.T) {
 func TestTokenRoundTripAndTampering(t *testing.T) {
 	svc := NewTokenService("test-secret-at-least-16-chars", time.Hour)
 	userID := uuid.New()
-	token, expires, err := svc.Generate(userID, "ops@example.com")
+	token, expires, err := svc.Generate(userID, "ops@example.com", uuid.New())
 	if err != nil {
 		t.Fatal(err)
 	}

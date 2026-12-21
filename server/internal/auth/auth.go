@@ -20,6 +20,7 @@ const MinPasswordLength = 8
 type Claims struct {
 	UserID uuid.UUID `json:"user_id"`
 	Email  string    `json:"email"`
+	OrgID  uuid.UUID `json:"org_id"`
 	jwt.RegisteredClaims
 }
 
@@ -39,12 +40,13 @@ func NewTokenService(secret string, ttl time.Duration) *TokenService {
 
 // Generate issues an access token for a user and returns the token plus its
 // expiry time.
-func (s *TokenService) Generate(userID uuid.UUID, email string) (string, time.Time, error) {
+func (s *TokenService) Generate(userID uuid.UUID, email string, orgID uuid.UUID) (string, time.Time, error) {
 	now := time.Now().UTC()
 	expires := now.Add(s.ttl)
 	claims := &Claims{
 		UserID: userID,
 		Email:  email,
+		OrgID:  orgID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   userID.String(),
 			ExpiresAt: jwt.NewNumericDate(expires),

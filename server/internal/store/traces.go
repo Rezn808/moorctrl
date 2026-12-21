@@ -41,6 +41,7 @@ type TraceInput struct {
 type Trace struct {
 	rec      *Recorder
 	ID       string
+	orgID    uuid.UUID
 	actorID  uuid.UUID
 	kind     string
 	started  time.Time
@@ -52,6 +53,7 @@ type Trace struct {
 // Span is an in-flight trace span.
 type Span struct {
 	rec           *Recorder
+	orgID         uuid.UUID
 	ID            uuid.UUID
 	TraceID       string
 	Stage         string
@@ -84,16 +86,17 @@ func uuidArg(id uuid.UUID) any {
 // StartTrace inserts a running root trace and returns its ID and handle.
 func (r *Recorder) StartTrace(ctx context.Context, in TraceInput) (string, *Trace) {
 	traceID := uuid.NewString()
-	t := &Trace{rec: r, ID: traceID, actorID: in.ActorID, kind: in.Kind, started: time.Now().UTC()}
-	if r == nil || r.DB == nil {
+	org, orgErr := OrgIDFrom(ctx)
+	t := &Trace{rec: r, ID: traceID, orgID: org, actorID: in.ActorID, kind: in.Kind, started: time.Now().UTC()}
+	if r == nil || r.DB == nil || orgErr != nil {
 		return traceID, t
 	}
 	dbCtx, cancel := persistCtx(ctx)
 	defer cancel()
 	_, err := r.DB.ExecContext(dbCtx, `INSERT INTO agent_trace_runs
-		(trace_id, actor_id, agent_id, team_id, kind, status, input, model, prompt_version)
-		VALUES ($1,$2,$3,$4,$5,'running',$6::jsonb,$7,$8)`,
-		traceID, uuidArg(in.ActorID), uuidArg(in.AgentID), uuidArg(in.TeamID), in.Kind,
+		(org_id, trace_id, actor_id, agent_id, team_id, kind, status, input, model, prompt_version)
+		VALUES ($1,$2,$3,$4,$5,$6,'running',$7::jsonb,$8,$9)`,
+		org, traceID, uuidArg(in.ActorID), uuidArg(in.AgentID), uuidArg(in.TeamID), in.Kind,
 		string(safeJSON(in.Input)), in.Model, in.PromptVersion)
 	if err != nil {
 		log.Printf("[trace] start trace failed: %v", err)
@@ -108,16 +111,17 @@ func (t *Trace) StartSpan(ctx context.Context, stage, name string, input any) *S
 		return s
 	}
 	s.rec = t.rec
+	s.orgID = t.orgID
 	s.TraceID = t.ID
-	if t.rec == nil || t.rec.DB == nil {
+	if t.rec == nil || t.rec.DB == nil || t.orgID == uuid.Nil {
 		return s
 	}
 	dbCtx, cancel := persistCtx(ctx)
 	defer cancel()
 	var id string
-	err := t.rec.DB.QueryRowContext(dbCtx, `INSERT INTO agent_trace_spans (trace_id, stage, name, input)
-		VALUES ($1,$2,$3,$4::jsonb) RETURNING id::text`,
-		t.ID, stage, name, string(safeJSON(input))).Scan(&id)
+	err := t.rec.DB.QueryRowContext(dbCtx, `INSERT INTO agent_trace_spans (org_id, trace_id, stage, name, input)
+		VALUES ($5,$1,$2,$3,$4::jsonb) RETURNING id::text`,
+		t.ID, stage, name, string(safeJSON(input)), t.orgID).Scan(&id)
 	if err != nil {
 		log.Printf("[trace] start span failed: %v", err)
 		return s
@@ -142,7 +146,7 @@ func (s *Span) RecordModelCall(ctx context.Context, provider, model, promptVersi
 	s.tokensIn = tokensIn
 	s.tokensOut = tokensOut
 	s.costUSD = costUSD
-	if s.rec == nil || s.rec.DB == nil || s.TraceID == "" {
+	if s.rec == nil || s.rec.DB == nil || s.TraceID == "" || s.orgID == uuid.Nil {
 		return
 	}
 	status := "succeeded"
@@ -158,10 +162,10 @@ func (s *Span) RecordModelCall(ctx context.Context, provider, model, promptVersi
 	dbCtx, cancel := persistCtx(ctx)
 	defer cancel()
 	if _, err := s.rec.DB.ExecContext(dbCtx, `INSERT INTO agent_model_calls
-		(trace_id, span_id, provider, model, prompt_version, tokens_in, tokens_out, cost_usd, duration_ms, status, error)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		(org_id, trace_id, span_id, provider, model, prompt_version, tokens_in, tokens_out, cost_usd, duration_ms, status, error)
+		VALUES ($12,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 		s.TraceID, spanID, provider, model, promptVersion, tokensIn, tokensOut,
-		fmt.Sprintf("%.6f", costUSD), duration.Milliseconds(), status, errText); err != nil {
+		fmt.Sprintf("%.6f", costUSD), duration.Milliseconds(), status, errText, s.orgID); err != nil {
 		log.Printf("[trace] record model call failed: %v", err)
 	}
 }
@@ -249,11 +253,16 @@ func (r *Recorder) Audit(ctx context.Context, actorID uuid.UUID, actorEmail, act
 	}
 	dbCtx, cancel := persistCtx(ctx)
 	defer cancel()
+	org, orgErr := OrgIDFrom(ctx)
+	if orgErr != nil {
+		log.Printf("[audit] skipped %s: no organization in context", action)
+		return
+	}
 	if _, err := r.DB.ExecContext(dbCtx, `INSERT INTO agent_admin_audit
-		(actor_user_id, actor_email, action, target_type, target_id, before, after, trace_id, reason)
-		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9)`,
+		(org_id, actor_user_id, actor_email, action, target_type, target_id, before, after, trace_id, reason)
+		VALUES ($10,$1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9)`,
 		uuidArg(actorID), actorEmail, action, targetType, targetID,
-		string(safeJSON(before)), string(safeJSON(after)), traceID, reason); err != nil {
+		string(safeJSON(before)), string(safeJSON(after)), traceID, reason, org); err != nil {
 		log.Printf("[audit] write failed: %v", err)
 	}
 }

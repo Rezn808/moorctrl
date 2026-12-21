@@ -11,13 +11,14 @@ import { extractErr } from "@/components/ui";
 import { Notice } from "@/components/control-plane/shared";
 
 export function AppFrame({ children }: { children: ReactNode }) {
-  const { user, loading, logout } = useAuth();
+  const { user, org, loading, logout } = useAuth();
   const pathname = usePathname();
   const [overview, setOverview] = useState<ControlPlaneOverview | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const loadedFor = useRef<string | null>(null);
+  const scopeKey = user && org ? `${user.id}:${org.id}` : null;
 
   const load = useCallback(async () => {
     setLoadingOverview(true);
@@ -33,15 +34,18 @@ export function AppFrame({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!user) {
+    if (!scopeKey) {
       setOverview(null);
       loadedFor.current = null;
       return;
     }
-    if (loadedFor.current === user.id) return;
-    loadedFor.current = user.id;
+    if (loadedFor.current === scopeKey) return;
+    loadedFor.current = scopeKey;
+    // Clear the previous organization's read model before loading the new one.
+    setOverview(null);
+    setError("");
     void load();
-  }, [user, load]);
+  }, [scopeKey, load]);
 
   useEffect(() => {
     setNotice("");

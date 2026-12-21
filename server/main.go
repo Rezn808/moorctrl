@@ -52,7 +52,7 @@ func main() {
 		log.Fatalf("admin bootstrap failed: %v", err)
 	}
 	if cfg.SeedDemo {
-		seeded, err := st.SeedDemo(ctx)
+		seeded, err := st.SeedDemo(store.WithOrg(ctx, store.DefaultOrgID))
 		if err != nil {
 			log.Printf("demo seed failed: %v", err)
 		} else if seeded {

@@ -45,7 +45,20 @@ Super admins implicitly hold every tab. Non-super-admin accounts hold the normal
 
 The console sidebar uses the same tab rules: an item is shown when the operator holds a tab accepted by the page's primary read endpoint. Mutating buttons (create/edit/run/probe/retry/replay) are disabled unless the operator holds Agent Operations, and the API enforces the same rule independently.
 
+| `POST /api/auth/login`, `POST /api/auth/signup` | public (per-IP rate limited) |
+| `POST /api/auth/switch-org`, `GET|POST /api/orgs` | any authenticated account |
+| `PATCH /api/orgs/{id}` | super admin of that organization |
+
 In addition to the route gate, every mutation handler re-checks `CanMutateControlPlane()` (defence in depth).
+
+## 2a. Organizations and tenant isolation
+
+- **Global accounts, per-org access.** `admin_users` stores email, password hash and display name. Console tabs, super-admin status and active state live in `org_members` per organization. A token is scoped to one organization (`org_id` claim); middleware re-loads the account and that membership on every request, so deactivating a membership or removing a member takes effect on the next request.
+- **Fail-closed scoping.** Every tenant table has `org_id`. Store methods read the organization from the request context (`store.WithOrg`) and return `ErrNoOrg` when it is missing; listings filter by `org_id`, inserts stamp it, and mutations match `id` + `org_id` so another tenant's IDs behave as 404. Background events and jobs carry `org_id`; the worker restores that context before processing, and its cross-tenant queue claim is the only query that reads across organizations.
+- **No cross-tenant leakage on creation.** Signup creates a fresh organization seeded only with the built-in skill catalog and canonical workflow (no demo data). Slugs are unique case-insensitively. Keys, provider names and workflow/agent/team/skill keys are unique per organization, not globally.
+- **Membership management.** Only super admins of an organization can list, add, update or remove its members. New emails create a global account; adding an email that already has an account requires that account's current password, so an org admin cannot attach someone else's identity. The last active super admin of an organization cannot be deactivated, removed or deleted. Self-deactivation/self-deletion is rejected. Removing a member deletes the global account if it has no remaining memberships.
+- **Sessions.** `POST /api/auth/login` accepts an optional `org_id`; without it the earliest active membership is selected. `POST /api/auth/switch-org` issues a new token only for organizations where the account has an active membership. Signup and login share the per-IP failure limiter.
+- **Audit.** Organization lifecycle actions are audited in the organization: `org.create`, `org.update`; membership changes remain `operator.create`, `operator.update`, `operator.delete`.
 
 ## 3. AI permission grants and anti-escalation
 
@@ -169,7 +182,7 @@ Read-only decisions (the simulator) and agent runs are intentionally not audit r
 
 ## 9. Operator account rails
 
-- Operator management is super admin only.
+- Operator management is super admin only and scoped to the current organization.
 - You cannot delete or deactivate your own account.
 - The last active super admin cannot be deactivated or deleted.
 - Emails are unique case-insensitively and validated; passwords must be 8–200 characters; console tab keys are validated against the catalog.

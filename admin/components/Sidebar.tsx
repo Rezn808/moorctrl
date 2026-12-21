@@ -6,6 +6,7 @@ import {
   Activity, Anchor, BarChart3, BookOpen, Bot, Brain, Cloud, Cpu, Database, GitBranch,
   GraduationCap, LayoutDashboard, LogOut, Play, ScrollText, Settings, ShieldCheck, Users, Wrench,
 } from "lucide-react";
+import { useState } from "react";
 import { useConsole } from "@/contexts/ConsoleContext";
 import { useAuth } from "@/contexts/AuthContext";
 import type { ControlPlaneOverview } from "@/lib/api";
@@ -81,9 +82,16 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+function orgErrText(err: unknown): string {
+  const e = err as { response?: { data?: { error?: string } } };
+  return e?.response?.data?.error || (err instanceof Error ? err.message : "Organization request failed");
+}
+
 export function Sidebar() {
   const { overview } = useConsole();
-  const { user, logout } = useAuth();
+  const { user, logout, org, orgs, switchOrg, createOrg } = useAuth();
+  const [orgBusy, setOrgBusy] = useState(false);
+  const [orgError, setOrgError] = useState("");
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const clean = (pathname || "/").replace(/\/+$/, "") || "/";
@@ -125,6 +133,36 @@ export function Sidebar() {
           </span>
         </Link>
         <div style={{ marginTop: 8 }}>
+          <div className="kv-label" style={{ fontSize: 8.5, marginBottom: 2 }}>Organization</div>
+          <select
+            aria-label="Switch organization"
+            value={org?.id || ""}
+            disabled={orgBusy}
+            onChange={async e => {
+              const value = e.target.value;
+              setOrgError("");
+              if (value === "__new__") {
+                const raw = window.prompt("New organization name");
+                const name = (raw || "").trim();
+                if (!name) return;
+                setOrgBusy(true);
+                try { await createOrg(name); } catch (err) { setOrgError(orgErrText(err)); } finally { setOrgBusy(false); }
+                return;
+              }
+              if (!value || value === org?.id) return;
+              setOrgBusy(true);
+              try { await switchOrg(value); } catch (err) { setOrgError(orgErrText(err)); } finally { setOrgBusy(false); }
+            }}
+            style={{
+              width: "100%", padding: "3px 5px", fontSize: 11, background: "var(--bg-primary)",
+              color: "var(--text-primary)", border: "1px solid var(--border)", marginBottom: 5,
+            }}
+          >
+            {orgs.filter(o => o.is_active).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+            {org && !orgs.some(o => o.id === org.id && o.is_active) && <option value={org.id}>{org.name}</option>}
+            <option value="__new__">+ New organization…</option>
+          </select>
+          {orgError && <div style={{ color: "#fca5a5", fontSize: 9.5, marginBottom: 4, lineHeight: 1.35 }}>{orgError}</div>}
           <div style={{ fontSize: 10.5, fontWeight: 600, color: overview.operator.is_super_admin ? "#fca5a5" : overview.operator.can_mutate ? "#93c5fd" : "#fcd34d" }}>
             {roleLabel}
           </div>

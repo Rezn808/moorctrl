@@ -28,6 +28,7 @@ Data flows in one direction: the admin console talks JSON over HTTP to the Go se
 
 - **`internal/controlplane`** is pure and deterministic. It owns the static catalogs (11 stages, AI permissions, autonomy levels, orchestration modes, block types, guardrails, channels, action types, built-in skills) and the evaluation rules (`EvaluateAgent`, `EvaluateTeam`, `Authorize`). Because it has no database or HTTP dependency it is heavily unit tested and shared by the simulator, the handlers and the runtime.
 - **`internal/access`** models human access as four console tabs: `agent:/operations`, `agent:/policies`, `agent:/runs`, `agent:/audit`. Super admins implicitly hold all tabs. It also decides whether an operator may grant a given AI permission.
+- **Tenancy** is organization-based. `admin_users` are global identities; `org_members` holds per-organization super-admin status, console tabs and active state. Every tenant table carries `org_id`. The JWT includes the active `org_id`; middleware loads the membership, rejects inactive memberships, attaches the organization to the request context (`store.WithOrg`), and every store method fails closed (`ErrNoOrg`) when the context has no organization. Background events and jobs carry their `org_id` and the worker re-establishes that context before handling them.
 - **`internal/store`** owns the PostgreSQL schema (embedded SQL migrations applied on start), control-plane read/write queries, operator accounts, the audit log, traces/spans/model calls and memory (conversation turns + durable facts).
 - **`internal/agent`** is the compact runtime: provider transports for any OpenAI-compatible endpoint (`/chat/completions` with function calling) and for the native Anthropic Messages API (`/v1/messages` with `tool_use` / `tool_result` blocks), a system-prompt builder, a bounded tool-calling loop, model discovery, cost estimation and trace instrumentation. `internal/agent/tools` is the tool registry; each tool declares the AI permissions it requires.
 - **`internal/secret`** is a small AES-256-GCM box used to encrypt provider API keys at rest. Keys are decrypted only in memory when a run, model discovery or a provider probe needs them.
@@ -38,8 +39,10 @@ Data flows in one direction: the admin console talks JSON over HTTP to the Go se
 
 | Table | Purpose |
 | --- | --- |
-| `admin_users` | Operator accounts: email, bcrypt hash, active flag, super-admin flag, console tab list. |
-| `agent_skills` | Built-in and custom skills: stage, risk, required AI permissions, referenced runtime tools, approval flags, status. |
+| `organizations` | Tenants: name, unique slug. Migration 0005 creates a deterministic `Default` organization for pre-existing single-tenant data. |
+| `admin_users` | Global accounts: email (unique), bcrypt hash, display name, account-level active flag. |
+| `org_members` | Per-organization membership: super-admin flag, console tab list, active flag. Primary key `(org_id, user_id)`. |
+| `agent_skills` | Built-in and custom skills (per organization): stage, risk, required AI permissions, referenced runtime tools, approval flags, status. New organizations are seeded with copies of the 16 built-in skills and the canonical workflow. |
 | `agent_definitions` | Agents: key, name, role, instructions, optional model override, status, autonomy, AI permissions, skills, guardrails. |
 | `agent_teams`, `agent_team_members` | Teams: orchestration mode, status, permission ceiling, guardrails and ordered members with role/stage/handoff rule. |
 | `agent_workflows`, `agent_workflow_versions` | Workflows with JSON blocks and an immutable version snapshot per save. |
@@ -168,6 +171,8 @@ The Next.js 15 App Router app is a multi-page console. A persistent root layout 
 | **Execution** | Run Console (`/run`), Model Providers (`/providers`) |
 | **Governance & Insights** | Policies & Permissions (`/policies`), Analytics & Outcomes (`/analytics`), Audit & Debug (`/audit`), Configuration (`/config`) |
 | **Guides** | Framework Guide (`/guide`), How to Use (`/how-to-use`) |
+
+Accounts can belong to several organizations; the sidebar header shows the current organization as a switcher (`+ New organization…` creates and switches to a fresh org). The sign-in form has a **Create an organization** mode that signs up a new account + organization in one step. Existing single-tenant installs land in the `Default` organization after migration.
 
 Sidebar items are filtered by the operator's console tabs (for example, Jobs & Events and Execution Traces need Agent Operations or Runs & Telemetry; Configuration accepts any tab). What each page shows:
 

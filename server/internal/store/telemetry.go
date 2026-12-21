@@ -93,6 +93,10 @@ type OperationsData struct {
 // BuildOperations reads the telemetry summary for the last N hours, optionally
 // scoped to one agent.
 func (s *Store) BuildOperations(ctx context.Context, hours int, agentID *uuid.UUID) (*OperationsData, error) {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	out := &OperationsData{
 		Kinds: []KindStat{}, Stages: []StageStat{}, Models: []ModelStat{},
 		Tools: []ToolStat{}, RecentTurns: []TurnView{},
@@ -114,9 +118,9 @@ func (s *Store) BuildOperations(ctx context.Context, hours int, agentID *uuid.UU
 		COALESCE(SUM(total_tokens), 0),
 		COALESCE(SUM(total_cost_usd), 0)
 		FROM agent_trace_runs
-		WHERE started_at >= NOW() - ($1 * INTERVAL '1 hour')
+		WHERE org_id = $3 AND started_at >= NOW() - ($1 * INTERVAL '1 hour')
 		  AND ($2::uuid IS NULL OR agent_id = $2)`,
-		hours, agentArg).Scan(&out.Traces.Total, &out.Traces.Succeeded, &out.Traces.Failed, &out.Traces.Running,
+		hours, agentArg, org).Scan(&out.Traces.Total, &out.Traces.Succeeded, &out.Traces.Failed, &out.Traces.Running,
 		&out.Traces.AvgDurationMS, &out.Traces.TotalTokens, &out.Traces.TotalCostUSD); err != nil {
 		return nil, err
 	}
@@ -126,9 +130,9 @@ func (s *Store) BuildOperations(ctx context.Context, hours int, agentID *uuid.UU
 		COUNT(*) FILTER (WHERE status = 'running'),
 		COALESCE(AVG(duration_ms), 0)
 		FROM agent_trace_runs
-		WHERE started_at >= NOW() - ($1 * INTERVAL '1 hour')
+		WHERE org_id = $3 AND started_at >= NOW() - ($1 * INTERVAL '1 hour')
 		  AND ($2::uuid IS NULL OR agent_id = $2)
-		GROUP BY kind ORDER BY COUNT(*) DESC, kind`, hours, agentArg)
+		GROUP BY kind ORDER BY COUNT(*) DESC, kind`, hours, agentArg, org)
 	if err != nil {
 		return nil, err
 	}
@@ -151,9 +155,9 @@ func (s *Store) BuildOperations(ctx context.Context, hours int, agentID *uuid.UU
 		COALESCE(AVG(sp.duration_ms), 0)
 		FROM agent_trace_spans sp
 		JOIN agent_trace_runs t ON t.trace_id = sp.trace_id
-		WHERE t.started_at >= NOW() - ($1 * INTERVAL '1 hour')
+		WHERE t.org_id = $3 AND t.started_at >= NOW() - ($1 * INTERVAL '1 hour')
 		  AND ($2::uuid IS NULL OR t.agent_id = $2)
-		GROUP BY sp.stage ORDER BY COUNT(*) DESC, sp.stage`, hours, agentArg)
+		GROUP BY sp.stage ORDER BY COUNT(*) DESC, sp.stage`, hours, agentArg, org)
 	if err != nil {
 		return nil, err
 	}
@@ -177,9 +181,9 @@ func (s *Store) BuildOperations(ctx context.Context, hours int, agentID *uuid.UU
 		COALESCE(SUM(m.cost_usd), 0), COALESCE(AVG(m.duration_ms), 0)
 		FROM agent_model_calls m
 		JOIN agent_trace_runs t ON t.trace_id = m.trace_id
-		WHERE t.started_at >= NOW() - ($1 * INTERVAL '1 hour')
+		WHERE t.org_id = $3 AND t.started_at >= NOW() - ($1 * INTERVAL '1 hour')
 		  AND ($2::uuid IS NULL OR t.agent_id = $2)
-		GROUP BY m.provider, m.model ORDER BY COUNT(*) DESC, m.model`, hours, agentArg)
+		GROUP BY m.provider, m.model ORDER BY COUNT(*) DESC, m.model`, hours, agentArg, org)
 	if err != nil {
 		return nil, err
 	}
@@ -202,10 +206,10 @@ func (s *Store) BuildOperations(ctx context.Context, hours int, agentID *uuid.UU
 		COALESCE(AVG(sp.duration_ms), 0)
 		FROM agent_trace_spans sp
 		JOIN agent_trace_runs t ON t.trace_id = sp.trace_id
-		WHERE t.started_at >= NOW() - ($1 * INTERVAL '1 hour')
+		WHERE t.org_id = $3 AND t.started_at >= NOW() - ($1 * INTERVAL '1 hour')
 		  AND ($2::uuid IS NULL OR t.agent_id = $2)
 		  AND sp.tool_name <> ''
-		GROUP BY sp.tool_name ORDER BY COUNT(*) DESC, sp.tool_name`, hours, agentArg)
+		GROUP BY sp.tool_name ORDER BY COUNT(*) DESC, sp.tool_name`, hours, agentArg, org)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +232,7 @@ func (s *Store) BuildOperations(ctx context.Context, hours int, agentID *uuid.UU
 		COUNT(DISTINCT (agent_id::text || ':' || session_id)),
 		COUNT(*), COALESCE(SUM(token_count), 0), MAX(created_at)
 		FROM agent_turns
-		WHERE ($1 = '' OR agent_id::text = $1)`, agentText).
+		WHERE org_id = $2 AND ($1 = '' OR agent_id::text = $1)`, agentText, org).
 		Scan(&out.Sessions.Sessions, &out.Sessions.Turns, &out.Sessions.Tokens, &last); err != nil {
 		return nil, err
 	}
@@ -241,8 +245,8 @@ func (s *Store) BuildOperations(ctx context.Context, hours int, agentID *uuid.UU
 		left(tu.content, 240), tu.token_count, tu.created_at
 		FROM agent_turns tu
 		LEFT JOIN agent_definitions a ON a.id = tu.agent_id
-		WHERE ($1::uuid IS NULL OR tu.agent_id = $1)
-		ORDER BY tu.created_at DESC, tu.id DESC LIMIT 15`, agentArg)
+		WHERE tu.org_id = $2 AND ($1::uuid IS NULL OR tu.agent_id = $1)
+		ORDER BY tu.created_at DESC, tu.id DESC LIMIT 15`, agentArg, org)
 	if err != nil {
 		return nil, err
 	}
@@ -322,6 +326,10 @@ func (s *Store) ListTraces(ctx context.Context, p ListTracesParams) ([]TraceSumm
 	if p.Limit <= 0 || p.Limit > 100 {
 		p.Limit = 20
 	}
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	var agentArg any
 	if p.AgentID != nil {
 		agentArg = *p.AgentID
@@ -334,11 +342,11 @@ func (s *Store) ListTraces(ctx context.Context, p ListTracesParams) ([]TraceSumm
 		FROM agent_trace_runs t
 		LEFT JOIN agent_definitions a ON a.id = t.agent_id
 		LEFT JOIN agent_teams tm ON tm.id = t.team_id
-		WHERE ($1 = '' OR t.status = $1)
+		WHERE t.org_id = $5 AND ($1 = '' OR t.status = $1)
 		  AND ($2 = '' OR t.kind = $2)
 		  AND ($3::uuid IS NULL OR t.agent_id = $3)
 		ORDER BY t.started_at DESC, t.id DESC LIMIT $4`,
-		p.Status, p.Kind, agentArg, p.Limit)
+		p.Status, p.Kind, agentArg, p.Limit, org)
 	if err != nil {
 		return nil, err
 	}
@@ -363,6 +371,10 @@ func (s *Store) ListTraces(ctx context.Context, p ListTracesParams) ([]TraceSumm
 
 // GetTraceDetail loads one trace and its spans.
 func (s *Store) GetTraceDetail(ctx context.Context, traceID string) (*TraceDetail, []TraceSpanView, error) {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, nil, oerr
+	}
 	var d TraceDetail
 	var finished sql.NullTime
 	err := s.DB.QueryRowContext(ctx, `SELECT t.trace_id, t.kind, t.status,
@@ -373,7 +385,7 @@ func (s *Store) GetTraceDetail(ctx context.Context, traceID string) (*TraceDetai
 		FROM agent_trace_runs t
 		LEFT JOIN agent_definitions a ON a.id = t.agent_id
 		LEFT JOIN agent_teams tm ON tm.id = t.team_id
-		WHERE t.trace_id = $1`, traceID).
+		WHERE t.trace_id = $1 AND t.org_id = $2`, traceID, org).
 		Scan(&d.TraceID, &d.Kind, &d.Status, &d.AgentID, &d.AgentName, &d.TeamID, &d.TeamName,
 			&d.Model, &d.PromptVersion, &d.StartedAt, &finished, &d.DurationMS,
 			&d.TotalTokens, &d.TotalCostUSD, &d.Error, &d.Input, &d.Output)
@@ -389,7 +401,7 @@ func (s *Store) GetTraceDetail(ctx context.Context, traceID string) (*TraceDetai
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT id::text, stage, name, status, started_at, duration_ms,
 		model, prompt_version, tool_name, tool_args, input, output, tokens_in, tokens_out, cost_usd, error
-		FROM agent_trace_spans WHERE trace_id = $1 ORDER BY started_at, id`, traceID)
+		FROM agent_trace_spans WHERE org_id = $2 AND trace_id = $1 ORDER BY started_at, id`, traceID, org)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -437,8 +449,12 @@ func (s *Store) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error) 
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT id::text, actor_user_id::text, actor_email, action, target_type, target_id,
-		before, after, reason, created_at FROM agent_admin_audit ORDER BY created_at DESC, id DESC LIMIT $1`, limit)
+		before, after, reason, created_at FROM agent_admin_audit WHERE org_id = $2 ORDER BY created_at DESC, id DESC LIMIT $1`, limit, org)
 	if err != nil {
 		return nil, err
 	}
@@ -471,6 +487,10 @@ func (s *Store) ListTurns(ctx context.Context, agentID *uuid.UUID, limit int) ([
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	var agentArg any
 	if agentID != nil {
 		agentArg = *agentID
@@ -479,8 +499,8 @@ func (s *Store) ListTurns(ctx context.Context, agentID *uuid.UUID, limit int) ([
 		tu.content, tu.token_count, tu.created_at
 		FROM agent_turns tu
 		LEFT JOIN agent_definitions a ON a.id = tu.agent_id
-		WHERE ($1::uuid IS NULL OR tu.agent_id = $1)
-		ORDER BY tu.created_at DESC, tu.id DESC LIMIT $2`, agentArg, limit)
+		WHERE tu.org_id = $3 AND ($1::uuid IS NULL OR tu.agent_id = $1)
+		ORDER BY tu.created_at DESC, tu.id DESC LIMIT $2`, agentArg, limit, org)
 	if err != nil {
 		return nil, err
 	}

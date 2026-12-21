@@ -55,24 +55,46 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	return count, err
 }
 
-// CreateUser inserts a new operator account.
+// mapEmailErr turns a unique violation on admin_users.email into ErrEmailExists.
+func mapEmailErr(err error) error {
+	if err != nil {
+		var pqErr *pq.Error
+		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+			return ErrEmailExists
+		}
+	}
+	return err
+}
+
+// CreateUser inserts a new global operator account and makes it a member of
+// the default organization with the supplied access flags. New organizations
+// use CreateUserAccount + AddOrgMembership instead.
 func (s *Store) CreateUser(ctx context.Context, email, passwordHash, firstName, lastName string, isSuperAdmin bool, permissions []string) (*AdminUser, error) {
 	if permissions == nil {
 		permissions = []string{}
 	}
 	permsJSON, _ := json.Marshal(permissions)
 	email = strings.ToLower(strings.TrimSpace(email))
-	row := s.DB.QueryRowContext(ctx, `INSERT INTO admin_users
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	row := tx.QueryRowContext(ctx, `INSERT INTO admin_users
 		(email, password_hash, first_name, last_name, is_super_admin, console_permissions)
 		VALUES ($1,$2,$3,$4,$5,$6::jsonb)
 		RETURNING `+adminUserColumns,
 		email, passwordHash, firstName, lastName, isSuperAdmin, string(permsJSON))
 	user, err := scanAdminUser(row)
 	if err != nil {
-		var pqErr *pq.Error
-		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
-			return nil, ErrEmailExists
-		}
+		return nil, mapEmailErr(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO org_members (org_id, user_id, is_super_admin, console_permissions, is_active)
+		VALUES ($1,$2,$3,$4::jsonb,TRUE) ON CONFLICT (org_id, user_id) DO NOTHING`,
+		DefaultOrgID, user.ID, isSuperAdmin, string(permsJSON)); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return user, nil
@@ -154,13 +176,6 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 		return ErrNotFound
 	}
 	return nil
-}
-
-// CountActiveSuperAdmins counts active super admins other than excludeID.
-func (s *Store) CountActiveSuperAdmins(ctx context.Context, excludeID uuid.UUID) (int, error) {
-	var count int
-	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM admin_users WHERE is_active AND is_super_admin AND id <> $1`, excludeID).Scan(&count)
-	return count, err
 }
 
 // GetMeta reads a JSON value from agent_meta. Missing keys return (nil, false).

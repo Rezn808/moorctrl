@@ -17,6 +17,7 @@ It is a single Go binary (with an embedded background worker), a PostgreSQL data
 
 ## Features
 
+- **Multi-tenant organizations** — one deployment can host many organizations. Anyone can self-serve at **Create an organization** (email, password, org name) and immediately gets an isolated workspace seeded with the built-in skills and canonical workflow. Members can belong to several organizations and switch from the sidebar; each organization keeps its own agents, skills, teams, workflows, providers, traces, memory, jobs, events, audit log and members. Existing single-tenant installs upgrade into a `Default` organization automatically.
 - **Operational console** — a persistent, permission-aware sidebar grouping **Command** (Command Centre, Agent Operations, Execution Traces, Jobs & Events), **Intelligence** (Memory Explorer, Tool Registry), **Orchestration** (AI Agents, Skills Registry, AI Teams, Workflows & Sequences), **Execution** (Run Console, Model Providers), **Governance & Insights** (Policies & Permissions, Analytics & Outcomes, Audit & Debug, Configuration) and **Guides** (Framework Guide, How to Use).
 - **Model providers** — connect any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Google Gemini, vLLM, Ollama, LM Studio, …) or native Anthropic right from the Command Centre. One-click **Sign in with OpenRouter** (OAuth PKCE), automatic detection of local servers (Ollama, LM Studio, vLLM, llama.cpp) with one-click connect, presets, write-only API keys encrypted at rest, automatic model discovery on save, default models, and per-run provider + model selection. Background health probes record `healthy` / `unhealthy` per connection. Environment variables remain as a fallback.
 - **Durable jobs, events & embedded worker** — control-plane and runtime actions emit domain events (`provider.created/updated/deleted`, `agent.run.completed/failed`). An in-process worker turns them into durable jobs — such as `provider.probe` health checks — with bounded retries, retry/replay controls, and dead-letter visibility. No broker or cron required.
@@ -202,7 +203,8 @@ Admin console build setting (inlined at build time):
 
 The console is a pure client of the JSON API under `/api`. Highlights:
 
-- `POST /api/auth/login`, `GET /api/auth/me`
+- `POST /api/auth/signup` (create an account + organization), `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/switch-org`
+- `GET|POST /api/orgs`, `PATCH /api/orgs/{id}` — organizations the signed-in account belongs to
 - `GET /api/admin/agent/control-plane` — full read model (catalog, agents, skills, teams, workflows, operator authority, security totals)
 - `POST|PATCH /api/admin/agent/control-plane/agents…`, `…/skills…`, `…/teams…`, `…/workflows…`
 - `POST /api/admin/agent/control-plane/authorize` — permission simulator

@@ -77,12 +77,17 @@ func (s *Server) handleCPCreateAgent(w http.ResponseWriter, r *http.Request) {
 	permsJSON, _ := json.Marshal(agent.Permissions)
 	skillsJSON, _ := json.Marshal(agent.Skills)
 	guardJSON, _ := json.Marshal(agent.Guardrails)
+	org, oerr := store.OrgIDFrom(ctx)
+	if oerr != nil {
+		writeCPError(w, oerr)
+		return
+	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO agent_definitions
-		(key, name, description, role, instructions, model, status, autonomy, permissions, skills, guardrails, created_by, updated_by, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,$12,$12,$13,$13)
+		(org_id, key, name, description, role, instructions, model, status, autonomy, permissions, skills, guardrails, created_by, updated_by, created_at, updated_at)
+		VALUES ($14,$1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,$12,$12,$13,$13)
 		RETURNING id::text, created_at, updated_at`,
 		agent.Key, agent.Name, agent.Description, agent.Role, agent.Instructions, agent.Model, agent.Status, agent.Autonomy,
-		string(permsJSON), string(skillsJSON), string(guardJSON), claims.UserID, now).Scan(&agent.ID, &agent.CreatedAt, &agent.UpdatedAt)
+		string(permsJSON), string(skillsJSON), string(guardJSON), claims.UserID, now, org).Scan(&agent.ID, &agent.CreatedAt, &agent.UpdatedAt)
 	if err != nil {
 		writeCPError(w, cpMapUniqueErr(err, "An agent with this key already exists"))
 		return
@@ -354,12 +359,17 @@ func (s *Server) handleCPCreateSkill(w http.ResponseWriter, r *http.Request) {
 	skill.Key = key
 	permsJSON, _ := json.Marshal(skill.RequiredPermissions)
 	toolsJSON, _ := json.Marshal(skill.ToolNames)
+	org, oerr := store.OrgIDFrom(ctx)
+	if oerr != nil {
+		writeCPError(w, oerr)
+		return
+	}
 	err = s.st.DB.QueryRowContext(ctx, `INSERT INTO agent_skills
-		(key, name, description, category, stage, risk_level, required_permissions, tool_names, external_side_effect, requires_approval, builtin, status, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,FALSE,$11,$12)
+		(org_id, key, name, description, category, stage, risk_level, required_permissions, tool_names, external_side_effect, requires_approval, builtin, status, created_by)
+		VALUES ($13,$1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,FALSE,$11,$12)
 		RETURNING id::text, created_at, updated_at`,
 		skill.Key, skill.Name, skill.Description, skill.Category, skill.Stage, skill.RiskLevel,
-		string(permsJSON), string(toolsJSON), skill.ExternalSideEffect, skill.RequiresApproval, skill.Status, claims.UserID).
+		string(permsJSON), string(toolsJSON), skill.ExternalSideEffect, skill.RequiresApproval, skill.Status, claims.UserID, org).
 		Scan(&skill.ID, &skill.CreatedAt, &skill.UpdatedAt)
 	if err != nil {
 		writeCPError(w, cpMapUniqueErr(err, "A skill with this key already exists"))

@@ -50,7 +50,7 @@ func (w *Worker) Run(ctx context.Context, tick time.Duration) {
 	if tick <= 0 {
 		tick = 5 * time.Second
 	}
-	if n, err := w.ScheduleProviderProbes(ctx); err != nil {
+	if n, err := w.ScheduleProviderProbesAll(ctx); err != nil {
 		log.Printf("[worker] schedule provider probes failed: %v", err)
 	} else if n > 0 {
 		log.Printf("[worker] scheduled %d provider probe(s)", n)
@@ -64,7 +64,7 @@ func (w *Worker) Run(ctx context.Context, tick time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-sweep.C:
-			if n, err := w.ScheduleProviderProbes(ctx); err != nil {
+			if n, err := w.ScheduleProviderProbesAll(ctx); err != nil {
 				log.Printf("[worker] schedule provider probes failed: %v", err)
 			} else if n > 0 {
 				log.Printf("[worker] scheduled %d provider probe(s)", n)
@@ -75,9 +75,40 @@ func (w *Worker) Run(ctx context.Context, tick time.Duration) {
 	}
 }
 
-// ScheduleProviderProbes queues a probe job for every provider connection
-// whose health check is missing or older than ProbeInterval. Connections that
-// already have an active probe job are skipped by the dedupe in the store.
+// withEntityOrg scopes a worker context to the organization that owns an event
+// or job so tenant-scoped store calls succeed.
+func withEntityOrg(ctx context.Context, orgID string) context.Context {
+	if parsed, err := uuid.Parse(strings.TrimSpace(orgID)); err == nil {
+		return store.WithOrg(ctx, parsed)
+	}
+	return ctx
+}
+
+// ScheduleProviderProbesAll runs ScheduleProviderProbes for every organization.
+func (w *Worker) ScheduleProviderProbesAll(ctx context.Context) (int, error) {
+	orgs, err := w.st.ListOrganizations(ctx)
+	if err != nil {
+		return 0, err
+	}
+	scheduled := 0
+	for _, org := range orgs {
+		id, err := uuid.Parse(org.ID)
+		if err != nil {
+			continue
+		}
+		n, err := w.ScheduleProviderProbes(store.WithOrg(ctx, id))
+		scheduled += n
+		if err != nil {
+			return scheduled, err
+		}
+	}
+	return scheduled, nil
+}
+
+// ScheduleProviderProbes queues a probe job for every provider connection in
+// the context's organization whose health check is missing or older than
+// ProbeInterval. Connections that already have an active probe job are skipped
+// by the dedupe in the store.
 func (w *Worker) ScheduleProviderProbes(ctx context.Context) (int, error) {
 	connections, err := w.st.ListProviderConnections(ctx)
 	if err != nil {
@@ -117,7 +148,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) (eventsProcessed, jobsProcesse
 			break
 		}
 		for _, ev := range events {
-			w.processEvent(ctx, ev)
+			w.processEvent(withEntityOrg(ctx, ev.OrgID), ev)
 			eventsProcessed++
 		}
 	}
@@ -131,7 +162,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) (eventsProcessed, jobsProcesse
 			break
 		}
 		for _, job := range jobs {
-			w.processJob(ctx, job)
+			w.processJob(withEntityOrg(ctx, job.OrgID), job)
 			jobsProcessed++
 		}
 	}

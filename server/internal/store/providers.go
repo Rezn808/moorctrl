@@ -83,8 +83,12 @@ func mapProviderUniqueErr(err error) error {
 
 // ListProviderConnections returns all connections, default first then by name.
 func (s *Store) ListProviderConnections(ctx context.Context) ([]ProviderConnection, error) {
+	org, err := OrgIDFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+providerColumns+` FROM agent_provider_connections
-		ORDER BY is_default DESC, lower(name), created_at`)
+		WHERE org_id = $1 ORDER BY is_default DESC, lower(name), created_at`, org)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +106,11 @@ func (s *Store) ListProviderConnections(ctx context.Context) ([]ProviderConnecti
 
 // GetProviderConnection loads one connection by ID.
 func (s *Store) GetProviderConnection(ctx context.Context, id uuid.UUID) (*ProviderConnection, error) {
-	row := s.DB.QueryRowContext(ctx, `SELECT `+providerColumns+` FROM agent_provider_connections WHERE id = $1`, id)
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
+	row := s.DB.QueryRowContext(ctx, `SELECT `+providerColumns+` FROM agent_provider_connections WHERE id = $1 AND org_id = $2`, id, org)
 	p, err := scanProvider(row)
 	if err != nil {
 		if IsNoRows(err) {
@@ -116,6 +124,10 @@ func (s *Store) GetProviderConnection(ctx context.Context, id uuid.UUID) (*Provi
 // CreateProviderConnection inserts a connection. The first connection always
 // becomes the default; requesting default unsets any previous default.
 func (s *Store) CreateProviderConnection(ctx context.Context, p ProviderConnection, actorID uuid.UUID) (*ProviderConnection, error) {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -123,12 +135,12 @@ func (s *Store) CreateProviderConnection(ctx context.Context, p ProviderConnecti
 	defer func() { _ = tx.Rollback() }()
 
 	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_provider_connections`).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_provider_connections WHERE org_id = $1`, org).Scan(&count); err != nil {
 		return nil, err
 	}
 	makeDefault := p.IsDefault || count == 0
 	if makeDefault && count > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE agent_provider_connections SET is_default = FALSE WHERE is_default = TRUE`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_provider_connections SET is_default = FALSE WHERE is_default = TRUE AND org_id = $1`, org); err != nil {
 			return nil, err
 		}
 	}
@@ -138,10 +150,10 @@ func (s *Store) CreateProviderConnection(ctx context.Context, p ProviderConnecti
 	}
 	modelsJSON, _ := json.Marshal(models)
 	row := tx.QueryRowContext(ctx, `INSERT INTO agent_provider_connections
-		(name, kind, base_url, api_key_ciphertext, api_key_hint, models, default_model, is_default, created_by, updated_by)
-		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$9)
+		(org_id, name, kind, base_url, api_key_ciphertext, api_key_hint, models, default_model, is_default, created_by, updated_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$10)
 		RETURNING `+providerColumns,
-		p.Name, p.Kind, p.BaseURL, p.APIKeyCiphertext, p.APIKeyHint, string(modelsJSON), p.DefaultModel, makeDefault, uuidArg(actorID))
+		org, p.Name, p.Kind, p.BaseURL, p.APIKeyCiphertext, p.APIKeyHint, string(modelsJSON), p.DefaultModel, makeDefault, uuidArg(actorID))
 	created, err := scanProvider(row)
 	if err != nil {
 		return nil, mapProviderUniqueErr(err)
@@ -156,6 +168,10 @@ func (s *Store) CreateProviderConnection(ctx context.Context, p ProviderConnecti
 // connection to default and clears the flag on others; the flag is never
 // unset directly (a default is promoted on delete instead).
 func (s *Store) UpdateProviderConnection(ctx context.Context, id uuid.UUID, u ProviderUpdate) (*ProviderConnection, error) {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -163,7 +179,7 @@ func (s *Store) UpdateProviderConnection(ctx context.Context, id uuid.UUID, u Pr
 	defer func() { _ = tx.Rollback() }()
 
 	if u.MakeDefault {
-		if _, err := tx.ExecContext(ctx, `UPDATE agent_provider_connections SET is_default = FALSE WHERE is_default = TRUE AND id <> $1`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_provider_connections SET is_default = FALSE WHERE is_default = TRUE AND org_id = $2 AND id <> $1`, id, org); err != nil {
 			return nil, err
 		}
 	}
@@ -180,8 +196,8 @@ func (s *Store) UpdateProviderConnection(ctx context.Context, id uuid.UUID, u Pr
 		health_error = CASE WHEN kind = $3 AND base_url = $4 AND api_key_ciphertext = $5 THEN health_error ELSE '' END,
 		last_checked_at = CASE WHEN kind = $3 AND base_url = $4 AND api_key_ciphertext = $5 THEN last_checked_at ELSE NULL END,
 		updated_by=$10, updated_at=NOW()
-		WHERE id=$1 RETURNING `+providerColumns,
-		id, u.Name, u.Kind, u.BaseURL, u.APIKeyCiphertext, u.APIKeyHint, string(modelsJSON), u.DefaultModel, u.MakeDefault, uuidArg(u.UpdatedBy))
+		WHERE id=$1 AND org_id=$11 RETURNING `+providerColumns,
+		id, u.Name, u.Kind, u.BaseURL, u.APIKeyCiphertext, u.APIKeyHint, string(modelsJSON), u.DefaultModel, u.MakeDefault, uuidArg(u.UpdatedBy), org)
 	updated, err := scanProvider(row)
 	if err != nil {
 		if IsNoRows(err) {
@@ -199,6 +215,10 @@ func (s *Store) UpdateProviderConnection(ctx context.Context, id uuid.UUID, u Pr
 // the oldest remaining connection is promoted so one default always exists
 // while connections remain.
 func (s *Store) DeleteProviderConnection(ctx context.Context, id uuid.UUID) error {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return oerr
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -206,7 +226,7 @@ func (s *Store) DeleteProviderConnection(ctx context.Context, id uuid.UUID) erro
 	defer func() { _ = tx.Rollback() }()
 
 	var wasDefault bool
-	err = tx.QueryRowContext(ctx, `DELETE FROM agent_provider_connections WHERE id = $1 RETURNING is_default`, id).Scan(&wasDefault)
+	err = tx.QueryRowContext(ctx, `DELETE FROM agent_provider_connections WHERE id = $1 AND org_id = $2 RETURNING is_default`, id, org).Scan(&wasDefault)
 	if err != nil {
 		if IsNoRows(err) {
 			return ErrNotFound
@@ -215,7 +235,7 @@ func (s *Store) DeleteProviderConnection(ctx context.Context, id uuid.UUID) erro
 	}
 	if wasDefault {
 		if _, err := tx.ExecContext(ctx, `UPDATE agent_provider_connections SET is_default = TRUE
-			WHERE id = (SELECT id FROM agent_provider_connections ORDER BY created_at ASC, id ASC LIMIT 1)`); err != nil {
+			WHERE org_id = $1 AND id = (SELECT id FROM agent_provider_connections WHERE org_id = $1 ORDER BY created_at ASC, id ASC LIMIT 1)`, org); err != nil {
 			return err
 		}
 	}
@@ -224,6 +244,10 @@ func (s *Store) DeleteProviderConnection(ctx context.Context, id uuid.UUID) erro
 
 // UpdateProviderHealth records the result of a provider probe.
 func (s *Store) UpdateProviderHealth(ctx context.Context, id uuid.UUID, status, errText string) error {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return oerr
+	}
 	if status != "healthy" && status != "unhealthy" && status != "unknown" {
 		status = "unknown"
 	}
@@ -232,6 +256,6 @@ func (s *Store) UpdateProviderHealth(ctx context.Context, id uuid.UUID, status, 
 	}
 	_, err := s.DB.ExecContext(ctx, `UPDATE agent_provider_connections
 		SET health_status = $2, health_error = $3, last_checked_at = NOW(), updated_at = updated_at
-		WHERE id = $1`, id, status, errText)
+		WHERE id = $1 AND org_id = $4`, id, status, errText, org)
 	return err
 }

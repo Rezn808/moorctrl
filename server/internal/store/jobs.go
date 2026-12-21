@@ -53,6 +53,7 @@ var ErrEventNotReplayable = errors.New("event is not in a replayable state")
 // Job is one durable background job.
 type Job struct {
 	ID          string          `json:"id"`
+	OrgID       string          `json:"org_id"`
 	Kind        string          `json:"kind"`
 	Status      string          `json:"status"`
 	Payload     json.RawMessage `json:"payload"`
@@ -70,6 +71,7 @@ type Job struct {
 // Event is one recorded domain event.
 type Event struct {
 	ID          string          `json:"id"`
+	OrgID       string          `json:"org_id"`
 	Topic       string          `json:"topic"`
 	Status      string          `json:"status"`
 	Payload     json.RawMessage `json:"payload"`
@@ -82,13 +84,13 @@ type Event struct {
 	UpdatedAt   time.Time       `json:"updated_at"`
 }
 
-const jobColumns = `id::text, kind, status, payload, result, error, attempts, max_attempts, run_at, started_at, finished_at, created_at, updated_at`
-const eventColumns = `id::text, topic, status, payload, attempts, max_attempts, error, available_at, processed_at, created_at, updated_at`
+const jobColumns = `id::text, org_id::text, kind, status, payload, result, error, attempts, max_attempts, run_at, started_at, finished_at, created_at, updated_at`
+const eventColumns = `id::text, org_id::text, topic, status, payload, attempts, max_attempts, error, available_at, processed_at, created_at, updated_at`
 
 func scanJob(row interface{ Scan(dest ...any) error }) (*Job, error) {
 	var j Job
 	var started, finished sql.NullTime
-	if err := row.Scan(&j.ID, &j.Kind, &j.Status, &j.Payload, &j.Result, &j.Error, &j.Attempts, &j.MaxAttempts,
+	if err := row.Scan(&j.ID, &j.OrgID, &j.Kind, &j.Status, &j.Payload, &j.Result, &j.Error, &j.Attempts, &j.MaxAttempts,
 		&j.RunAt, &started, &finished, &j.CreatedAt, &j.UpdatedAt); err != nil {
 		return nil, err
 	}
@@ -112,7 +114,7 @@ func scanJob(row interface{ Scan(dest ...any) error }) (*Job, error) {
 func scanEvent(row interface{ Scan(dest ...any) error }) (*Event, error) {
 	var e Event
 	var processed sql.NullTime
-	if err := row.Scan(&e.ID, &e.Topic, &e.Status, &e.Payload, &e.Attempts, &e.MaxAttempts, &e.Error,
+	if err := row.Scan(&e.ID, &e.OrgID, &e.Topic, &e.Status, &e.Payload, &e.Attempts, &e.MaxAttempts, &e.Error,
 		&e.AvailableAt, &processed, &e.CreatedAt, &e.UpdatedAt); err != nil {
 		return nil, err
 	}
@@ -135,10 +137,14 @@ func (s *Store) AppendEvent(ctx context.Context, topic string, payload any) erro
 	if topic == "" || len(topic) > 120 {
 		return fmt.Errorf("invalid event topic")
 	}
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return oerr
+	}
 	dbCtx, cancel := persistCtx(ctx)
 	defer cancel()
-	_, err := s.DB.ExecContext(dbCtx, `INSERT INTO agent_events (topic, payload) VALUES ($1, $2::jsonb)`,
-		topic, string(safeJSON(payload)))
+	_, err := s.DB.ExecContext(dbCtx, `INSERT INTO agent_events (org_id, topic, payload) VALUES ($3, $1, $2::jsonb)`,
+		topic, string(safeJSON(payload)), org)
 	if err != nil {
 		log.Printf("[events] append %s failed: %v", topic, err)
 		return err
@@ -151,9 +157,13 @@ func (s *Store) ListEvents(ctx context.Context, limit int, status, topic string)
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+eventColumns+` FROM agent_events
-		WHERE ($1 = '' OR status = $1) AND ($2 = '' OR topic = $2)
-		ORDER BY created_at DESC, id DESC LIMIT $3`, status, topic, limit)
+		WHERE org_id = $4 AND ($1 = '' OR status = $1) AND ($2 = '' OR topic = $2)
+		ORDER BY created_at DESC, id DESC LIMIT $3`, status, topic, limit, org)
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +181,10 @@ func (s *Store) ListEvents(ctx context.Context, limit int, status, topic string)
 
 // EventCounts returns counts per event status.
 func (s *Store) EventCounts(ctx context.Context) (map[string]int, error) {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	var pending, processing, processed, failed, dead int
 	row := s.DB.QueryRowContext(ctx, `SELECT
 		COUNT(*) FILTER (WHERE status = 'pending'),
@@ -178,7 +192,7 @@ func (s *Store) EventCounts(ctx context.Context) (map[string]int, error) {
 		COUNT(*) FILTER (WHERE status = 'processed'),
 		COUNT(*) FILTER (WHERE status = 'failed'),
 		COUNT(*) FILTER (WHERE status = 'dead')
-		FROM agent_events`)
+		FROM agent_events WHERE org_id = $1`, org)
 	if err := row.Scan(&pending, &processing, &processed, &failed, &dead); err != nil {
 		return nil, err
 	}
@@ -190,15 +204,19 @@ func (s *Store) EventCounts(ctx context.Context) (map[string]int, error) {
 
 // ReplayEvent resets a processed or failed/dead event so the worker processes it again.
 func (s *Store) ReplayEvent(ctx context.Context, id uuid.UUID) (*Event, error) {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	row := s.DB.QueryRowContext(ctx, `UPDATE agent_events SET
 		status = 'pending', attempts = 0, error = '', available_at = NOW(), processed_at = NULL, updated_at = NOW()
-		WHERE id = $1 AND status IN ('processed', 'failed', 'dead')
-		RETURNING `+eventColumns, id)
+		WHERE id = $1 AND org_id = $2 AND status IN ('processed', 'failed', 'dead')
+		RETURNING `+eventColumns, id, org)
 	ev, err := scanEvent(row)
 	if err != nil {
 		if IsNoRows(err) {
 			var exists bool
-			if qerr := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM agent_events WHERE id = $1)`, id).Scan(&exists); qerr != nil {
+			if qerr := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM agent_events WHERE id = $1 AND org_id = $2)`, id, org).Scan(&exists); qerr != nil {
 				return nil, qerr
 			}
 			if exists {
@@ -261,11 +279,15 @@ func (s *Store) FailEvent(ctx context.Context, id uuid.UUID, attempts, maxAttemp
 
 // EnqueueJob inserts a new queued job.
 func (s *Store) EnqueueJob(ctx context.Context, kind string, payload any, maxAttempts int) (*Job, error) {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	if maxAttempts <= 0 || maxAttempts > 10 {
 		maxAttempts = 3
 	}
-	row := s.DB.QueryRowContext(ctx, `INSERT INTO agent_jobs (kind, payload, max_attempts)
-		VALUES ($1, $2::jsonb, $3) RETURNING `+jobColumns, kind, string(safeJSON(payload)), maxAttempts)
+	row := s.DB.QueryRowContext(ctx, `INSERT INTO agent_jobs (org_id, kind, payload, max_attempts)
+		VALUES ($4, $1, $2::jsonb, $3) RETURNING `+jobColumns, kind, string(safeJSON(payload)), maxAttempts, org)
 	j, err := scanJob(row)
 	if err != nil {
 		return nil, err
@@ -277,6 +299,10 @@ func (s *Store) EnqueueJob(ctx context.Context, kind string, payload any, maxAtt
 // running or waiting-to-retry) probe already exists for the connection. The
 // boolean reports whether a new job was created.
 func (s *Store) EnqueueProviderProbe(ctx context.Context, providerID uuid.UUID) (*Job, bool, error) {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, false, oerr
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
@@ -284,18 +310,18 @@ func (s *Store) EnqueueProviderProbe(ctx context.Context, providerID uuid.UUID) 
 	defer func() { _ = tx.Rollback() }()
 
 	row := tx.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM agent_jobs
-		WHERE kind = 'provider.probe' AND status IN ('queued', 'running', 'failed')
+		WHERE org_id = $2 AND kind = 'provider.probe' AND status IN ('queued', 'running', 'failed')
 		  AND payload->>'provider_id' = $1
-		ORDER BY created_at DESC LIMIT 1`, providerID.String())
+		ORDER BY created_at DESC LIMIT 1`, providerID.String(), org)
 	if existing, err := scanJob(row); err == nil {
 		return existing, false, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, false, err
 	}
 
-	inserted, err := scanJob(tx.QueryRowContext(ctx, `INSERT INTO agent_jobs (kind, payload, max_attempts)
-		VALUES ('provider.probe', $1::jsonb, 3) RETURNING `+jobColumns,
-		fmt.Sprintf(`{"provider_id":%q}`, providerID.String())))
+	inserted, err := scanJob(tx.QueryRowContext(ctx, `INSERT INTO agent_jobs (org_id, kind, payload, max_attempts)
+		VALUES ($2, 'provider.probe', $1::jsonb, 3) RETURNING `+jobColumns,
+		fmt.Sprintf(`{"provider_id":%q}`, providerID.String()), org))
 	if err != nil {
 		return nil, false, err
 	}
@@ -310,9 +336,13 @@ func (s *Store) ListJobs(ctx context.Context, limit int, status, kind string) ([
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+jobColumns+` FROM agent_jobs
-		WHERE ($1 = '' OR status = $1) AND ($2 = '' OR kind = $2)
-		ORDER BY created_at DESC, id DESC LIMIT $3`, status, kind, limit)
+		WHERE org_id = $4 AND ($1 = '' OR status = $1) AND ($2 = '' OR kind = $2)
+		ORDER BY created_at DESC, id DESC LIMIT $3`, status, kind, limit, org)
 	if err != nil {
 		return nil, err
 	}
@@ -330,6 +360,10 @@ func (s *Store) ListJobs(ctx context.Context, limit int, status, kind string) ([
 
 // JobCounts returns counts per job status.
 func (s *Store) JobCounts(ctx context.Context) (map[string]int, error) {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	var queued, running, succeeded, failed, dead int
 	row := s.DB.QueryRowContext(ctx, `SELECT
 		COUNT(*) FILTER (WHERE status = 'queued'),
@@ -337,7 +371,7 @@ func (s *Store) JobCounts(ctx context.Context) (map[string]int, error) {
 		COUNT(*) FILTER (WHERE status = 'succeeded'),
 		COUNT(*) FILTER (WHERE status = 'failed'),
 		COUNT(*) FILTER (WHERE status = 'dead')
-		FROM agent_jobs`)
+		FROM agent_jobs WHERE org_id = $1`, org)
 	if err := row.Scan(&queued, &running, &succeeded, &failed, &dead); err != nil {
 		return nil, err
 	}
@@ -400,14 +434,18 @@ func (s *Store) FailJob(ctx context.Context, id uuid.UUID, attempts, maxAttempts
 
 // RetryJob resets a failed or dead job so it runs again immediately.
 func (s *Store) RetryJob(ctx context.Context, id uuid.UUID) (*Job, error) {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return nil, oerr
+	}
 	row := s.DB.QueryRowContext(ctx, `UPDATE agent_jobs SET status = 'queued', attempts = 0, error = '',
 		result = '{}'::jsonb, run_at = NOW(), started_at = NULL, finished_at = NULL, updated_at = NOW()
-		WHERE id = $1 AND status IN ('failed', 'dead') RETURNING `+jobColumns, id)
+		WHERE id = $1 AND org_id = $2 AND status IN ('failed', 'dead') RETURNING `+jobColumns, id, org)
 	j, err := scanJob(row)
 	if err != nil {
 		if IsNoRows(err) {
 			var exists bool
-			if qerr := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM agent_jobs WHERE id = $1)`, id).Scan(&exists); qerr != nil {
+			if qerr := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM agent_jobs WHERE id = $1 AND org_id = $2)`, id, org).Scan(&exists); qerr != nil {
 				return nil, qerr
 			}
 			if exists {
@@ -422,8 +460,12 @@ func (s *Store) RetryJob(ctx context.Context, id uuid.UUID) (*Job, error) {
 
 // CountAuditSince counts audit entries created at or after the given time.
 func (s *Store) CountAuditSince(ctx context.Context, since time.Time) (int, error) {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return 0, oerr
+	}
 	var count int
-	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_admin_audit WHERE created_at >= $1`, since).Scan(&count)
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_admin_audit WHERE org_id = $2 AND created_at >= $1`, since, org).Scan(&count)
 	return count, err
 }
 

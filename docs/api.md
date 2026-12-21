@@ -12,7 +12,7 @@ Base URL: `http://localhost:8080/api` (configurable via `MOORCTL_ADDR`; the admi
 ### `POST /api/auth/login`
 
 ```json
-{ "email": "admin@moorctl.local", "password": "…" }
+{ "email": "admin@moorctl.local", "password": "…", "org_id": "optional-uuid" }
 ```
 
 `200 OK`
@@ -26,15 +26,45 @@ Base URL: `http://localhost:8080/api` (configurable via `MOORCTL_ADDR`; the admi
     "first_name": "Admin", "last_name": "",
     "is_active": true, "is_super_admin": true,
     "console_permissions": ["agent:/operations", "agent:/policies", "agent:/runs", "agent:/audit"]
-  }
+  },
+  "org": { "id": "uuid", "name": "Default", "slug": "default" },
+  "orgs": [
+    { "id": "uuid", "name": "Default", "slug": "default", "is_super_admin": true, "is_active": true }
+  ]
 }
 ```
 
-Failed logins return `401 {"error":"invalid email or password"}`. After 10 failed attempts in 5 minutes for one IP the endpoint returns `429` with `Retry-After`.
+Accounts are global identities; console permissions and super-admin status come from the membership in the selected organization. `org_id` is optional: without it the login selects the earliest active membership (ordered by when the account joined the organization). The JWT carries `user_id`, `email` and `org_id`; authorization is still resolved from the database on every request. Failed logins return `401 {"error":"invalid email or password"}`. After 10 failed attempts in 5 minutes for one IP the endpoint returns `429` with `Retry-After`.
+
+### `POST /api/auth/signup`
+
+Public. Creates a new account and a new organization owned by that account (super admin), seeds the built-in control-plane catalog (16 skills + canonical 11-stage workflow), and returns a session ready to use (`201 Created`, same shape as login).
+
+```json
+{ "email": "owner@acme.test", "password": "at-least-8-chars", "first_name": "Ada", "last_name": "Owner", "org_name": "Acme Rentals" }
+```
+
+- `org_name` is required (1–80 characters); the slug is derived from the name (`acme-rentals`, suffixed `-2`, `-3`… on collision).
+- An email that already has an account returns `409` — sign in and create an organization from inside the console instead.
+- Rate limited per IP like login. Audited as `org.create`.
 
 ### `GET /api/auth/me`
 
-Returns `{"user": { …same user shape as login… }}` with the operator's effective console permissions.
+Returns `{"user": { …same user shape as login… }, "org": { "id", "name", "slug" }, "orgs": [OrgMembership]}` for the session's organization.
+
+### `POST /api/auth/switch-org`
+
+```json
+{ "org_id": "uuid" }
+```
+
+Issues a new session (`token`, `expires_at`, `user`, `org`, `orgs`) for another organization the account is an active member of. Returns `403` for organizations the account does not belong to or where its membership is inactive.
+
+### `GET /api/orgs` · `POST /api/orgs` · `PATCH /api/orgs/{id}`
+
+- `GET /api/orgs` → `{"orgs": [OrgMembership], "current_id": "uuid"}` for the signed-in account.
+- `POST /api/orgs` `{"name": "Second Org"}` creates another organization owned by the signed-in account and returns `201` with a session switched to it (same shape as login). Audited as `org.create`.
+- `PATCH /api/orgs/{id}` `{"name": "New name"}` renames the current organization (super admin of that organization only). Slugs stay stable after creation. Audited as `org.update`.
 
 ### `POST /api/auth/logout`
 
@@ -562,11 +592,13 @@ Non-secret runtime configuration used by the Configuration page. Requires any co
 }
 ```
 
-## Operators (super admin only)
+## Operators (organization members, super admin only)
+
+Operator endpoints manage membership in the session's organization. Accounts are global; permissions are per organization.
 
 ### `GET /api/admin/operators`
 
-Returns `{"operators": [UserView]}` with each operator's effective console permissions.
+Returns `{"operators": [UserView]}` — the members of the current organization with their effective console permissions and membership `is_active` state.
 
 ### `POST /api/admin/operators`
 
@@ -579,15 +611,21 @@ Returns `{"operators": [UserView]}` with each operator's effective console permi
 }
 ```
 
-Super admins implicitly receive all tabs. `201 Created` → `{"operator": UserView}`. Duplicate email → 409; invalid tab or weak password → 400.
+- New email: creates a global account with the password and adds it to the current organization.
+- Existing account: the supplied `password` must match that account's current password; it is then added to the organization without changing the account's password or name. A wrong password or an existing membership returns `409`.
+- Super admins implicitly receive all tabs. `201 Created` → `{"operator": UserView}`. Invalid tab or weak password → `400`. Audited as `operator.create`.
 
 ### `PATCH /api/admin/operators/{id}`
 
-Partial update: `first_name`, `last_name`, `password`, `is_active`, `console_permissions`. You cannot deactivate yourself, and the last active super admin cannot be deactivated. Returns `{"operator": UserView}`.
+Partial update of a member of the current organization: `first_name`, `last_name`, `password`, `is_active`, `console_permissions`. You cannot deactivate yourself, and the last active super admin of the organization cannot be deactivated. Returns `{"operator": UserView}`.
 
 ### `DELETE /api/admin/operators/{id}`
 
-You cannot delete yourself or the last active super admin. Returns `{"ok": true}`.
+Removes the member from the current organization; the global account is deleted when it has no remaining memberships. You cannot delete yourself or the last active super admin. Returns `{"ok": true}`.
+
+### Organization scoping
+
+Every resource endpoint below is scoped to the organization in the session token. IDs from another organization behave as if they do not exist (404), listings only return the current organization's rows, and background jobs/events always run in the organization that produced them.
 
 ## Catalog reference
 

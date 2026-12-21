@@ -15,17 +15,22 @@ const demoGuardrails = `{"require_human_approval": true, "allowed_channels": [],
 // agents, one team and a published starter workflow. Everything is idempotent
 // and skipped if any agent already exists. Returns true when rows were created.
 func (s *Store) SeedDemo(ctx context.Context) (bool, error) {
-	if _, seeded, err := s.GetMeta(ctx, DemoSeedKey); err != nil {
+	org, oerr := OrgIDFrom(ctx)
+	if oerr != nil {
+		return false, oerr
+	}
+	seedKey := DemoSeedKey + ":" + org.String()
+	if _, seeded, err := s.GetMeta(ctx, seedKey); err != nil {
 		return false, err
 	} else if seeded {
 		return false, nil
 	}
 	var agentCount int
-	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_definitions`).Scan(&agentCount); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_definitions WHERE org_id = $1`, org).Scan(&agentCount); err != nil {
 		return false, err
 	}
 	if agentCount > 0 {
-		_ = s.SetMeta(ctx, DemoSeedKey, map[string]any{"seeded": false, "reason": "agents already exist"})
+		_ = s.SetMeta(ctx, seedKey, map[string]any{"seeded": false, "reason": "agents already exist"})
 		return false, nil
 	}
 
@@ -40,10 +45,10 @@ func (s *Store) SeedDemo(ctx context.Context) (bool, error) {
 		skillsJSON, _ := json.Marshal(skills)
 		var id string
 		err := tx.QueryRowContext(ctx, `INSERT INTO agent_definitions
-			(key, name, description, role, instructions, model, status, autonomy, permissions, skills, guardrails)
-			VALUES ($1,$2,$3,$4,$5,'','active','draft_only',$6::jsonb,$7::jsonb,$8::jsonb)
+			(org_id, key, name, description, role, instructions, model, status, autonomy, permissions, skills, guardrails)
+			VALUES ($9,$1,$2,$3,$4,$5,'','active','draft_only',$6::jsonb,$7::jsonb,$8::jsonb)
 			RETURNING id::text`,
-			key, name, description, role, instructions, string(permsJSON), string(skillsJSON), demoGuardrails).Scan(&id)
+			key, name, description, role, instructions, string(permsJSON), string(skillsJSON), demoGuardrails, org).Scan(&id)
 		return id, err
 	}
 
@@ -73,12 +78,12 @@ func (s *Store) SeedDemo(ctx context.Context) (bool, error) {
 	teamPerms, _ := json.Marshal([]string{"ai:memory.read", "ai:memory.write", "ai:research.web", "ai:data.read", "ai:draft.create"})
 	var teamID string
 	if err := tx.QueryRowContext(ctx, `INSERT INTO agent_teams
-		(key, name, description, goal, orchestration_mode, status, permissions, guardrails)
-		VALUES ($1,$2,$3,$4,'sequential','active',$5::jsonb,$6::jsonb) RETURNING id::text`,
+		(org_id, key, name, description, goal, orchestration_mode, status, permissions, guardrails)
+		VALUES ($7,$1,$2,$3,$4,'sequential','active',$5::jsonb,$6::jsonb) RETURNING id::text`,
 		"research-pod", "Research pod",
 		"Researcher and writer that take a question from evidence to reviewed draft.",
 		"Produce a grounded draft answer for human review.",
-		string(teamPerms), demoGuardrails).Scan(&teamID); err != nil {
+		string(teamPerms), demoGuardrails, org).Scan(&teamID); err != nil {
 		return false, fmt.Errorf("seed team: %w", err)
 	}
 	members := []struct {
@@ -89,8 +94,8 @@ func (s *Store) SeedDemo(ctx context.Context) (bool, error) {
 		{writerID, "writer", "draft", "Draft from the summary; flag anything unverified.", 1},
 	}
 	for _, m := range members {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_team_members (team_id, agent_id, role, stage, handoff_rule, position)
-			VALUES ($1,$2,$3,$4,$5,$6)`, teamID, m.agentID, m.role, m.stage, m.handoff, m.position); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_team_members (org_id, team_id, agent_id, role, stage, handoff_rule, position)
+			VALUES ($7,$1,$2,$3,$4,$5,$6)`, teamID, m.agentID, m.role, m.stage, m.handoff, m.position, org); err != nil {
 			return false, fmt.Errorf("seed team member: %w", err)
 		}
 	}
@@ -106,25 +111,25 @@ func (s *Store) SeedDemo(ctx context.Context) (bool, error) {
 	blocksJSON, _ := json.Marshal(blocks)
 	var workflowID string
 	if err := tx.QueryRowContext(ctx, `INSERT INTO agent_workflows
-		(key, name, description, status, builtin, version, published_version, blocks)
-		VALUES ($1,$2,$3,'published',FALSE,1,1,$4::jsonb) RETURNING id::text`,
+		(org_id, key, name, description, status, builtin, version, published_version, blocks)
+		VALUES ($5,$1,$2,$3,'published',FALSE,1,1,$4::jsonb) RETURNING id::text`,
 		"starter.research-brief", "Research brief",
 		"Starter workflow: capture the request, research it, draft a brief and route it for human review.",
-		string(blocksJSON)).Scan(&workflowID); err != nil {
+		string(blocksJSON), org).Scan(&workflowID); err != nil {
 		return false, fmt.Errorf("seed workflow: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_workflow_versions
-		(workflow_id, version, name, description, blocks, status, change_note)
-		VALUES ($1,1,$2,$3,$4::jsonb,'published',$5)`,
+		(org_id, workflow_id, version, name, description, blocks, status, change_note)
+		VALUES ($6,$1,1,$2,$3,$4::jsonb,'published',$5)`,
 		workflowID, "Research brief",
 		"Starter workflow: capture the request, research it, draft a brief and route it for human review.",
-		string(blocksJSON), "Seeded starter workflow"); err != nil {
+		string(blocksJSON), "Seeded starter workflow", org); err != nil {
 		return false, fmt.Errorf("seed workflow version: %w", err)
 	}
 
 	seededJSON, _ := json.Marshal(map[string]any{"seeded": true})
 	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_meta (key, value, updated_at) VALUES ($1,$2::jsonb,NOW())
-		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`, DemoSeedKey, string(seededJSON)); err != nil {
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`, seedKey, string(seededJSON)); err != nil {
 		return false, fmt.Errorf("mark demo seeded: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
