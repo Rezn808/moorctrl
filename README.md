@@ -122,9 +122,11 @@ Models are configured in the console under **Model providers** — pick a preset
 13. **Delegate safely.** As a super admin, create an operator under **Policies & Permissions → Operators** with only the tabs they need, then sign in as them to see read-only behavior and bounded AI permission grants.
 14. **Review the trail and configuration.** Every mutation — including provider connection changes, without keys — shows up under **Audit & Debug** with before/after snapshots. **Configuration** shows the non-secret runtime settings, key-encryption source, limits and worker intervals. **Framework Guide** and **How to Use** explain the model and walk through common tasks.
 
-![moorCtlr Command Centre](docs/screenshots/overview.png)
+![moorCtlr Workflow overview](docs/screenshots/workflow-overview.png)
 
-![moorCtlr Connect SMS / iMessage](docs/screenshots/channels.png)
+![moorCtlr Visual workflow sequence](docs/screenshots/workflows.png)
+
+![moorCtlr Workflow Signals](docs/screenshots/workflow-signals.png)
 
 ![moorCtlr Tool Registry](docs/screenshots/tools.png)
 
@@ -132,15 +134,13 @@ Models are configured in the console under **Model providers** — pick a preset
 
 ![moorCtlr Get started](docs/screenshots/onboarding.png)
 
+![moorCtlr Connect SMS / iMessage](docs/screenshots/channels.png)
+
 ![moorCtlr Model Providers](docs/screenshots/providers.png)
 
 ![moorCtlr Jobs & Events](docs/screenshots/jobs-events.png)
 
 ![moorCtlr Policies & Permissions](docs/screenshots/security.png)
-
-![moorCtlr Workflows & Sequences](docs/screenshots/workflows.png)
-
-![moorCtlr Workflow Signals](docs/screenshots/workflow-signals.png)
 
 ## How authorization works
 
