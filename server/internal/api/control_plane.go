@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -98,16 +100,25 @@ type runtimeIdentity struct {
 
 func (s *Server) runtimeIdentity(ctx context.Context) runtimeIdentity {
 	registry := tools.DefaultRegistry()
+	toolSummaries := registry.Summaries()
+	if s.toolConn != nil {
+		if dynamic, derr := s.toolConn.Summaries(ctx); derr == nil {
+			toolSummaries = append(toolSummaries, dynamic...)
+		} else {
+			log.Printf("[overview] connected tool summaries failed: %v", derr)
+		}
+	}
 	ri := runtimeIdentity{
 		Name:            "moorctl-runtime",
 		Provider:        agent.KindOpenAICompatible,
 		Model:           s.cfg.LLMModel,
 		PromptVersion:   agent.PromptVersion,
-		Tools:           registry.Summaries(),
+		Tools:           toolSummaries,
 		ConnectionName:  "Environment",
 		FromEnvironment: true,
 		RuntimeCapabilities: []string{
 			"chat", "tool_calling", "approval_gates", "conversation_memory", "durable_facts", "execution_traces",
+			"connected_tools", "mcp",
 		},
 		MemoryScopes:  []string{"conversation", "facts"},
 		LLMConfigured: agent.ProviderUsable(agent.KindOpenAICompatible, s.cfg.LLMBaseURL, s.cfg.LLMAPIKey != ""),
@@ -214,6 +225,34 @@ func (s *Server) handleCPOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Connected runtime tools (custom HTTP tools and MCP servers) are part of
+	// the read model so the Tool Registry and skill editor can show them.
+	customTools, err := s.st.ListCustomTools(r.Context())
+	if err != nil {
+		writeCPError(w, err)
+		return
+	}
+	customViews := make([]customToolView, 0, len(customTools))
+	for _, ct := range customTools {
+		customViews = append(customViews, customToolViewOf(ct))
+	}
+	mcpServers, err := s.st.ListMCPServers(r.Context())
+	if err != nil {
+		writeCPError(w, err)
+		return
+	}
+	mcpViews := make([]mcpServerView, 0, len(mcpServers))
+	for _, srv := range mcpServers {
+		mcpViews = append(mcpViews, mcpServerViewOf(srv))
+	}
+	toolNames := controlplane.RegisteredToolNames()
+	if s.toolConn != nil {
+		if dynamicNames, derr := s.toolConn.ToolNames(r.Context()); derr == nil {
+			toolNames = append(toolNames, dynamicNames...)
+			sort.Strings(toolNames)
+		}
+	}
+
 	writeOK(w, map[string]any{
 		"generated_at":   time.Now().UTC(),
 		"policy_version": controlplane.PolicyVersion,
@@ -229,7 +268,7 @@ func (s *Server) handleCPOverview(w http.ResponseWriter, r *http.Request) {
 			"on_failure_modes":    controlplane.OnFailureModes(),
 			"channels":            controlplane.Channels(),
 			"action_types":        controlplane.ActionTypes(),
-			"tool_names":          controlplane.RegisteredToolNames(),
+			"tool_names":          toolNames,
 			"console_tabs":        access.Catalog(),
 			"limits": map[string]int{
 				"max_workflow_blocks":  controlplane.MaxWorkflowBlocks,
@@ -242,6 +281,10 @@ func (s *Server) handleCPOverview(w http.ResponseWriter, r *http.Request) {
 		"skills":    state.SkillViews,
 		"teams":     state.TeamViews,
 		"workflows": state.WorkflowViews,
+		"connected_tools": map[string]any{
+			"custom_tools": customViews,
+			"mcp_servers":  mcpViews,
+		},
 		"security": map[string]any{
 			"rules":  cpSecurityRules(),
 			"totals": totals,

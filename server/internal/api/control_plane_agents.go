@@ -343,7 +343,8 @@ func (s *Server) handleCPCreateSkill(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	skill := store.CPSkill{Status: "active", Builtin: false, RequiredPermissions: []string{}, ToolNames: []string{}}
-	if err := cpApplySkillPayload(&skill, p, true); err != nil {
+	dynamicToolNames, _ := s.toolConn.ToolNames(ctx)
+	if err := cpApplySkillPayload(&skill, p, true, dynamicToolNames...); err != nil {
 		writeCPError(w, err)
 		return
 	}
@@ -447,7 +448,8 @@ func (s *Server) handleCPUpdateSkill(w http.ResponseWriter, r *http.Request) {
 			next.Status = status
 		}
 	} else {
-		if err := cpApplySkillPayload(&next, p, false); err != nil {
+		dynamicToolNames, _ := s.toolConn.ToolNames(r.Context())
+		if err := cpApplySkillPayload(&next, p, false, dynamicToolNames...); err != nil {
 			writeCPError(w, err)
 			return
 		}

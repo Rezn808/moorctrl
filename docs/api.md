@@ -646,6 +646,88 @@ Requires `agent:/operations` or `agent:/policies`. Returns `{"runs": [Run]}` new
 
 The embedded worker claims due runs (`status IN (queued, running, waiting)` and `next_run_at IS NULL OR <= NOW()`, `FOR UPDATE SKIP LOCKED`) after processing events and jobs each tick and calls `Advance` in the run's organization context. Sends are re-checked every ~5 s until the linked message is `sent`/`delivered` (advance), or `failed`/`rejected`/`cancelled` (fail the run).
 
+## Connected runtime tools (custom HTTP & MCP)
+
+Operators extend the runtime from **Intelligence → Tool Registry** (`/tools`). Connected tools are organization-scoped, declared with AI permissions like built-ins and recorded as `execution` spans when called. The read model is part of `GET /api/admin/agent/control-plane`:
+
+- `runtime.tools[]` — every offered tool including connected ones, with `source` = `builtin`, `http` or `mcp` (connected tools add `lookup_order` etc. after the built-ins).
+- `catalog.tool_names` — built-in + connected tool names, valid for skill `tool_names`.
+- `connected_tools.custom_tools[]` and `connected_tools.mcp_servers[]` — full management views. Header values are write-only: responses expose `header_names` (canonical names) and `has_headers`, never the values.
+- `catalog.ai_permissions[]` includes **Call connected tools** (`ai:tool.invoke`, risk `medium`, external, an execution permission requiring `agent:/operations` or `agent:/policies` to grant).
+
+All mutations, test calls and MCP discovery require `agent:/operations` (the same `requireMutate` guard as other control-plane mutations); read-only console tabs can list connections without secrets. Cross-organization IDs behave as 404. Audited actions: `tool.create`, `tool.update`, `tool.delete`, `tool.test`, `tool.mcp.connect`, `tool.mcp.update`, `tool.mcp.refresh`, `tool.mcp.delete` (snapshots never include header values).
+
+### Custom HTTP tools
+
+#### `POST /api/admin/agent/tools`
+
+Requires `agent:/operations`. Body (max 64 KiB):
+
+```json
+{
+  "name": "lookup_order",
+  "description": "Look up an order's fulfilment status by order id.",
+  "method": "POST",
+  "url": "https://api.example.com/orders/lookup",
+  "headers": { "Authorization": "Bearer …", "X-Team": "ops" },
+  "parameters": {
+    "type": "object",
+    "properties": { "order_id": { "type": "string" } },
+    "required": ["order_id"]
+  },
+  "required_permissions": ["ai:tool.invoke"],
+  "timeout_ms": 15000
+}
+```
+
+- `name` — 2–48 lowercase letters, digits or underscores starting with a letter; cannot match a built-in tool or start with the reserved `mcp_` prefix. Names are unique per organization and immutable after creation.
+- `description` — 1–800 characters (sent to the model).
+- `method` — `POST` (default; arguments become the JSON request body) or `GET` (arguments become query parameters; strings/bools/numbers verbatim, nested values JSON-encoded).
+- `url` — `http` or `https`, no embedded credentials, ≤ 1000 chars. Loopback and private hosts are allowed by design (internal APIs); the API's outbound HTTP client never follows redirects (`3xx` → error). `timeout_ms` must be 1000–30000 (default 15000).
+- `headers` — optional JSON object of header names to values (≤ 20 headers, values ≤ 2000 chars, total ≤ 8000, no CR/LF/control chars, canonicalized). Managed hop-by-hop headers (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Upgrade`, `Proxy-Authorization`, `Proxy-Connection`, `Te`, `Trailer`, `Accept-Encoding`) are rejected. Values are sealed with AES-256-GCM (same `MOORCTL_SECRET_KEY` as provider keys); `503` if no encryption key is configured. Sending `{}` clears stored headers; omitting `headers` on update keeps them.
+- `parameters` — JSON Schema object (≤ 16 KiB) sent as the function parameters; defaults to `{"type":"object","properties":{}}`. `type` must be `"object"` when present; `properties` must be an object; `required` must be an array of strings.
+- `required_permissions` — non-empty list of catalog AI permissions (normalized). The tool is offered to an agent only when its effective permissions include all of them.
+- `status` — `active` (default) or `disabled`.
+
+Returns `201 {"tool": CustomTool}`; `409` on a duplicate name; `400` for validation errors; `429`? No. Response view fields: `id`, `name`, `description`, `method`, `url`, `header_names`, `has_headers`, `parameters`, `required_permissions`, `timeout_ms`, `status`, `last_tested_at`, `last_error`, `created_at`, `updated_at`.
+
+#### `PATCH /api/admin/agent/tools/{id}`
+
+Requires `agent:/operations`. Partial update of `description`, `method`, `url`, `headers` (omit to keep, `{}` to clear), `parameters`, `required_permissions`, `timeout_ms`, `status`. Sending a different `name` → `400` (`Tool name cannot be changed after creation`). Returns `{"tool": CustomTool}`; `404` when unknown or another organization's.
+
+#### `DELETE /api/admin/agent/tools/{id}`
+
+Requires `agent:/operations`. Returns `{"ok": true}`; `404` when unknown. Removes the tool from subsequent runs immediately.
+
+#### `POST /api/admin/agent/tools/{id}/test`
+
+Requires `agent:/operations`. Body `{ "args": { "order_id": "ORD-1001" } }` (optional; defaults to `{}`; max 32 KiB). Performs a real HTTP call with the stored headers (even while the tool is disabled), records `last_tested_at` and `last_error` on the tool, and returns `200`:
+
+```json
+{ "ok": true, "result": "{\"order_id\":\"ORD-1001\",\"status\":\"shipped\"}", "error": "", "duration_ms": 14, "tool": CustomTool }
+```
+
+Non-2xx responses, redirects, timeouts and connection errors return `200` with `"ok": false` and a bounded `"error"` (for example `HTTP 500: …` or `HTTP 302 redirect to … was not followed`). Responses are capped at 256 KiB read and 8000 characters returned to the model.
+
+#### Runtime execution
+
+When an agent holding all `required_permissions` calls the tool, the runtime sends the model arguments with the decrypted headers. Returned text becomes the tool result; errors are prefixed `Error:` and recorded on the failed span. A tool that is disabled or whose permissions are not all in the agent's effective set is not sent to the model; a forced call is refused with `tool <name> is not available to this agent`.
+
+### Remote MCP servers
+
+MCP connections use the **Streamable HTTP** transport (current MCP spec) at a single `http`/`https` endpoint. moorCtlr performs `initialize` (`protocolVersion: "2025-03-26"`, captures `Mcp-Session-Id`), `notifications/initialized`, then `tools/list` (paginated up to 10 pages / 100 tools) or `tools/call`. Responses may be `application/json` or `text/event-stream` (SSE events are parsed until the matching JSON-RPC response arrives; JSON-RPC errors and `isError: true` results surface as tool errors). On a `404` for a session, the client re-initializes once. Stdio servers are not launched. Use static headers (for example `Authorization: Bearer …`) for authentication; OAuth is not implemented.
+
+Configured tools are exposed as `mcp_<slug>_<sanitized tool name>` (lowercase snake, ≤ 60 chars, collision-suffixed `_2`, `_3`, …). `<slug>` is 2–20 lowercase letters/digits/underscores derived from the server name (or supplied explicitly on create) and is immutable afterwards. Tools discovered as image/audio/resource content are summarised as text markers; text content is joined and capped at 8000 characters.
+
+- **`POST /api/admin/agent/tools/mcp`** — requires `agent:/operations`. Body `{"name": "Guest Desk", "slug": "optional", "url": "https://mcp.example.com/mcp", "headers": {"Authorization": "Bearer …"}, "required_permissions": ["ai:tool.invoke"]}`. Connects and runs discovery before saving; discovery failure (bad auth, unreachable host, invalid MCP response) returns `502` and nothing is stored. On success all discovered tools are enabled and the server is saved as `connected`. Returns `201 {"server": MCPServer}`; `409` for a duplicate name or slug.
+- **`PATCH /api/admin/agent/tools/mcp/{id}`** — requires `agent:/operations`. Partial update of `name`, `url`, `headers` (omit to keep, `{}` to clear), `required_permissions`, `status` (`connected` or `disabled`), and `enabled_tools` (array of original MCP tool names; every listed name must exist, others are disabled). Changing `url` or `headers` re-runs discovery on save (failure → `502`, nothing saved) and refreshes the tool list; sending only `enabled_tools` updates the flags without contacting the server. Returns `{"server": MCPServer}`.
+- **`POST /api/admin/agent/tools/mcp/{id}/refresh`** — requires `agent:/operations`. Re-runs discovery with the stored headers. Existing tools keep their enabled flag; newly discovered tools default to enabled; tools that disappeared are dropped. Updates `tools`, `protocol_version`, `server_info`, `last_refreshed_at`, `status` and `last_error`. Discovery failure persists `status: "error"` + `last_error` (cached tools remain listed and usable) and returns `502` with `MCP refresh failed: …`. Success returns `{"server": MCPServer}`.
+- **`DELETE /api/admin/agent/tools/mcp/{id}`** — requires `agent:/operations`. Returns `{"ok": true}`.
+
+`MCPServer` view fields: `id`, `name`, `slug`, `url`, `header_names`, `has_headers`, `required_permissions`, `status` (`connected`, `error`, `disabled`), `tools[]` (`name`, `exposed_name`, `description`, `input_schema`, `enabled`), `protocol_version`, `server_info`, `last_refreshed_at`, `last_error`, `created_at`, `updated_at`. Runtime calls use the server's `required_permissions` for every enabled tool; `disabled` servers expose no tools, while `error` servers keep offering cached enabled tools until calls fail or the server is disabled. Per-tool runtime calls preserve the original tool name and send `tools/call` to the server URL with stored headers.
+
+Timeouts: MCP discovery 12 s, runtime `tools/call` 15 s per attempt; HTTP requests to MCP servers never follow redirects; responses are read with a 4 MiB cap and bounded tool output (8000 chars). `Content-Type`, `Accept`, `Mcp-Session-Id` and `Mcp-Protocol-Version` are managed by the client and cannot be overridden by stored headers.
+
 ## Runtime
 
 ### `POST /api/admin/agent/run`

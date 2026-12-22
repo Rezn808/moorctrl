@@ -16,6 +16,7 @@ import (
 	"github.com/moorctl/moorctl/internal/messaging"
 	"github.com/moorctl/moorctl/internal/secret"
 	"github.com/moorctl/moorctl/internal/store"
+	"github.com/moorctl/moorctl/internal/toolconn"
 )
 
 func newTestRuntimeServer(t *testing.T, e *testEnv, cfg *config.Config) *httptest.Server {
@@ -27,7 +28,7 @@ func newTestRuntimeServer(t *testing.T, e *testEnv, cfg *config.Config) *httptes
 		t.Fatal(err)
 	}
 	env := agent.ProviderEnv{Kind: agent.KindOpenAICompatible, BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey, Model: cfg.LLMModel, Timeout: cfg.LLMTimeout}
-	runner := agent.NewRunner(e.st, rec, tools.DefaultRegistry(), env, box, cfg.MaxAgentIterations).WithMessaging(messaging.New(e.st))
+	runner := agent.NewRunner(e.st, rec, tools.DefaultRegistry(), env, box, cfg.MaxAgentIterations).WithMessaging(messaging.New(e.st)).WithDynamicTools(toolconn.New(e.st, box))
 	httpServer := httptest.NewServer(api.New(cfg, e.st, tokens, runner, box).Router())
 	t.Cleanup(httpServer.Close)
 	return httpServer

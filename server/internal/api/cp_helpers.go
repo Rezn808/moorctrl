@@ -485,7 +485,7 @@ func cpAgentBlockStage(agent store.CPAgent, requested *string, registered map[st
 
 // ── Skill validation ────────────────────────────────────────────────────────
 
-func cpApplySkillPayload(s *store.CPSkill, p cpSkillPayload, isCreate bool) error {
+func cpApplySkillPayload(s *store.CPSkill, p cpSkillPayload, isCreate bool, extraToolNames ...string) error {
 	if err := cpSetString(&s.Name, p.Name, "name", controlplane.MaxNameLen, true); err != nil {
 		return err
 	}
@@ -532,7 +532,7 @@ func cpApplySkillPayload(s *store.CPSkill, p cpSkillPayload, isCreate bool) erro
 		return cpBadRequest("A skill must require at least one AI permission")
 	}
 	if p.ToolNames != nil {
-		norm, err := controlplane.NormalizeToolNames(*p.ToolNames)
+		norm, err := controlplane.NormalizeToolNamesWith(*p.ToolNames, extraToolNames...)
 		if err != nil {
 			return cpBadRequest("%s", err.Error())
 		}

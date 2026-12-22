@@ -165,6 +165,9 @@ var aiPermissionList = []AIPermission{
 		Description: "Read traces, analytics, evaluations and outcome records."},
 	{Key: "ai:draft.create", Label: "Draft content", Group: "Content", Risk: "medium",
 		Description: "Draft messages, briefs and other content for human review."},
+	{Key: "ai:tool.invoke", Label: "Call connected tools", Group: "Tools", Risk: "medium", External: true,
+		Description: "Call operator-connected HTTP tools and MCP server tools during agent runs.",
+		Requires:    []string{"agent:/operations", "agent:/policies"}},
 	{Key: "ai:message.send", Label: "Send messages", Group: "Messaging", Risk: "high", External: true,
 		Description: "Send approved messages through an external channel.",
 		Requires:    []string{"agent:/operations", "agent:/policies"}},
@@ -238,6 +241,7 @@ func NormalizePermissionKeys(in []string) ([]string, error) {
 
 // externalPermissions are AI permissions that can cause external side effects.
 var externalPermissions = map[string]bool{
+	"ai:tool.invoke":     true,
 	"ai:message.send":    true,
 	"ai:content.publish": true,
 }
@@ -249,6 +253,7 @@ func IsExternalPermission(key string) bool {
 
 // executionPermissions are AI permissions that authorize execution autonomy.
 var executionPermissions = map[string]bool{
+	"ai:tool.invoke":      true,
 	"ai:message.send":     true,
 	"ai:content.publish":  true,
 	"ai:workflow.execute": true,
@@ -618,19 +623,39 @@ func validToolName(name string) bool {
 
 // NormalizeToolNames validates tool names against the registered runtime tools.
 func NormalizeToolNames(in []string) ([]string, error) {
+	return NormalizeToolNamesWith(in)
+}
+
+// NormalizeToolNamesWith validates tool names against the built-in runtime
+// tools plus extra names supplied by the caller (for example the organization's
+// connected HTTP and MCP tools).
+func NormalizeToolNamesWith(in []string, extra ...string) ([]string, error) {
+	registered := RegisteredToolNames()
+	known := map[string]bool{}
+	for _, name := range registered {
+		known[name] = true
+	}
+	for _, name := range extra {
+		trimmed := strings.TrimSpace(name)
+		if trimmed != "" {
+			known[trimmed] = true
+			registered = append(registered, trimmed)
+		}
+	}
+	sort.Strings(registered)
 	seen := map[string]bool{}
 	for _, raw := range in {
 		name := strings.TrimSpace(raw)
 		if name == "" {
 			continue
 		}
-		if !validToolName(name) {
+		if !known[name] {
 			return nil, fmt.Errorf("unknown runtime tool: %s", name)
 		}
 		seen[name] = true
 	}
 	out := make([]string, 0, len(seen))
-	for _, name := range RegisteredToolNames() {
+	for _, name := range registered {
 		if seen[name] {
 			out = append(out, name)
 		}

@@ -24,6 +24,7 @@ import (
 	"github.com/moorctl/moorctl/internal/config"
 	"github.com/moorctl/moorctl/internal/secret"
 	"github.com/moorctl/moorctl/internal/store"
+	"github.com/moorctl/moorctl/internal/toolconn"
 )
 
 // ── Fake OpenAI-compatible provider ─────────────────────────────────────────
@@ -145,6 +146,10 @@ func (f *fakeLLM) handler(w http.ResponseWriter, r *http.Request) {
 		writeToolCall("call_store_2", "store_memory", `{"key":"sky_color","value":"green"}`)
 	case strings.Contains(lowerUser, "calculate"):
 		writeToolCall("call_calc_1", "calculator", `{"expression":"(2 + 3) * 4"}`)
+	case strings.Contains(lowerUser, "look up the order"):
+		writeToolCall("call_custom_tool_1", "lookup_order", `{"order_id":"ORD-1001"}`)
+	case strings.Contains(lowerUser, "look up the guest"):
+		writeToolCall("call_mcp_tool_1", "mcp_guest_desk_guest_lookup", `{"phone":"+15551230001","name":"Alex"}`)
 	default:
 		writeFinal("OK: " + lastUser)
 	}
@@ -246,7 +251,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		Kind: agent.KindOpenAICompatible, BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey,
 		Model: cfg.LLMModel, Timeout: cfg.LLMTimeout,
 	}
-	runner := agent.NewRunner(st, rec, tools.DefaultRegistry(), env, box, cfg.MaxAgentIterations)
+	runner := agent.NewRunner(st, rec, tools.DefaultRegistry(), env, box, cfg.MaxAgentIterations).WithDynamicTools(toolconn.New(st, box))
 	server := api.New(cfg, st, tokens, runner, box)
 	httpServer := httptest.NewServer(server.Router())
 	t.Cleanup(httpServer.Close)

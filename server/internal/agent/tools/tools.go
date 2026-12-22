@@ -33,6 +33,9 @@ type Summary struct {
 	Name                string   `json:"name"`
 	Description         string   `json:"description"`
 	RequiredPermissions []string `json:"required_permissions"`
+	// Source is "builtin" for the default registry and "http" or "mcp" for
+	// organization-connected tools.
+	Source string `json:"source,omitempty"`
 }
 
 // MemoryFact is one durable fact stored for an agent.
@@ -84,7 +87,10 @@ type Tool struct {
 	RequiredPermissions []string
 	// Stage is the trace span stage recorded when the tool runs. It maps to
 	// the canonical workflow stages through the control-plane catalog.
-	Stage   string
+	Stage string
+	// Source labels where the tool came from: empty/builtin for the default
+	// registry, or http / mcp for organization-connected tools.
+	Source  string
 	Handler Handler
 }
 
@@ -155,7 +161,11 @@ func (r *Registry) Summaries() []Summary {
 	out := make([]Summary, 0, len(tools))
 	for _, t := range tools {
 		perms := append([]string{}, t.RequiredPermissions...)
-		out = append(out, Summary{Name: t.Name, Description: t.Description, RequiredPermissions: perms})
+		source := t.Source
+		if source == "" {
+			source = "builtin"
+		}
+		out = append(out, Summary{Name: t.Name, Description: t.Description, RequiredPermissions: perms, Source: source})
 	}
 	return out
 }
@@ -172,6 +182,12 @@ func (r *Registry) Definitions(allowed func(permission string) bool) []Def {
 		out = append(out, t.Def())
 	}
 	return out
+}
+
+// Has reports whether a tool with this name is registered.
+func (r *Registry) Has(name string) bool {
+	_, ok := r.byName[name]
+	return ok
 }
 
 // Stage returns the trace stage for a tool, defaulting to "tool".

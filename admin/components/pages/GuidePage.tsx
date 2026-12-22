@@ -119,7 +119,7 @@ export function GuidePage() {
         </div>
       </Panel>
 
-      <Panel title="Runtime tools & memory" subtitle="Built-in tools and the permission each requires" right={<Badge tone="#60a5fa">{runtime.tools.length} tools</Badge>}>
+      <Panel title="Runtime tools & memory" subtitle="Built-in and connected tools and the permission each requires" right={<Badge tone="#60a5fa">{runtime.tools.length} tools</Badge>}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 8 }}>
           {runtime.tools.map(tool => (
             <div key={tool.name} className="cell-box">

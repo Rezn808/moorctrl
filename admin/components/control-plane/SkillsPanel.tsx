@@ -180,7 +180,7 @@ export function SkillsPanel({ overview, reload, notify }: Props) {
                   </CheckChip>
                 ))}
               </div>
-              <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 5 }}>Only tools registered on the built-in runtime can be referenced. A skill with no tool is a workflow capability.</div>
+              <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 5 }}>Only tools registered on the runtime (built-in or connected in the Tool Registry) can be referenced. A skill with no tool is a workflow capability.</div>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
               <CheckChip checked={external} disabled={Boolean(editing) || !operator.can_mutate} onChange={() => setExternal(v => !v)}

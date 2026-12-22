@@ -25,6 +25,7 @@ import (
 	"github.com/moorctl/moorctl/internal/messaging"
 	"github.com/moorctl/moorctl/internal/secret"
 	"github.com/moorctl/moorctl/internal/store"
+	"github.com/moorctl/moorctl/internal/toolconn"
 	"github.com/moorctl/moorctl/internal/worker"
 )
 
@@ -76,7 +77,9 @@ func main() {
 		Kind: agent.KindOpenAICompatible, BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey,
 		Model: cfg.LLMModel, Timeout: cfg.LLMTimeout,
 	}
-	runner := agent.NewRunner(st, rec, tools.DefaultRegistry(), env, secrets, cfg.MaxAgentIterations).WithMessaging(messaging.New(st))
+	runner := agent.NewRunner(st, rec, tools.DefaultRegistry(), env, secrets, cfg.MaxAgentIterations).
+		WithMessaging(messaging.New(st)).
+		WithDynamicTools(toolconn.New(st, secrets))
 	server := api.New(cfg, st, tokens, runner, secrets)
 	if cfg.WorkerEnabled {
 		w := worker.New(st, secrets,

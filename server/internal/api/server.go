@@ -21,6 +21,7 @@ import (
 	"github.com/moorctl/moorctl/internal/config"
 	"github.com/moorctl/moorctl/internal/secret"
 	"github.com/moorctl/moorctl/internal/store"
+	"github.com/moorctl/moorctl/internal/toolconn"
 )
 
 // Version is the reported service version. Override with -ldflags "-X ...".
@@ -34,6 +35,7 @@ type Server struct {
 	rec          *store.Recorder
 	runner       *agent.Runner
 	secrets      *secret.Box
+	toolConn     *toolconn.Service
 	started      time.Time
 	loginLimiter *loginLimiter
 }
@@ -42,7 +44,7 @@ type Server struct {
 func New(cfg *config.Config, st *store.Store, tokens *auth.TokenService, runner *agent.Runner, secrets *secret.Box) *Server {
 	return &Server{
 		cfg: cfg, st: st, tokens: tokens, rec: store.NewRecorder(st.DB), runner: runner, secrets: secrets,
-		started: time.Now(), loginLimiter: newLoginLimiter(10, 5*time.Minute),
+		toolConn: toolconn.New(st, secrets), started: time.Now(), loginLimiter: newLoginLimiter(10, 5*time.Minute),
 	}
 }
 
@@ -157,6 +159,18 @@ func (s *Server) Router() http.Handler {
 	api.HandleFunc("/admin/agent/playbooks/{id}", s.requireMutate(s.handleUpdatePlaybook)).Methods(http.MethodPatch)
 	api.HandleFunc("/admin/agent/playbooks/{id}", s.requireMutate(s.handleDeletePlaybook)).Methods(http.MethodDelete)
 	api.HandleFunc("/admin/agent/playbooks/{id}/run", s.requireMutate(s.handleRunPlaybook)).Methods(http.MethodPost)
+
+	// Connected runtime tools: custom HTTP tools and remote MCP servers.
+	// Every mutation (including test calls and discovery) requires Agent
+	// Operations; the read model is part of the control-plane overview.
+	api.HandleFunc("/admin/agent/tools", s.requireMutate(s.handleCreateCustomTool)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/tools/mcp", s.requireMutate(s.handleCreateMCPServer)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/tools/mcp/{id}", s.requireMutate(s.handleUpdateMCPServer)).Methods(http.MethodPatch)
+	api.HandleFunc("/admin/agent/tools/mcp/{id}/refresh", s.requireMutate(s.handleRefreshMCPServer)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/tools/mcp/{id}", s.requireMutate(s.handleDeleteMCPServer)).Methods(http.MethodDelete)
+	api.HandleFunc("/admin/agent/tools/{id}", s.requireMutate(s.handleUpdateCustomTool)).Methods(http.MethodPatch)
+	api.HandleFunc("/admin/agent/tools/{id}", s.requireMutate(s.handleDeleteCustomTool)).Methods(http.MethodDelete)
+	api.HandleFunc("/admin/agent/tools/{id}/test", s.requireMutate(s.handleTestCustomTool)).Methods(http.MethodPost)
 
 	// Background jobs, domain events and runtime configuration (read-only,
 	// non-secret). Mutations require Agent Operations; reads accept any tab.

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -114,6 +115,14 @@ type RunResult struct {
 	DurationMS           int64         `json:"duration_ms"`
 }
 
+// DynamicToolSource supplies organization-scoped runtime tools (for example
+// connected HTTP tools and MCP server tools) for each run. Connected tools are
+// loaded under the run's organization context and filtered by the agent's
+// effective permissions exactly like built-in tools.
+type DynamicToolSource interface {
+	Tools(ctx context.Context) ([]tools.Tool, error)
+}
+
 // Runner executes agents through the resolved model provider connection.
 type Runner struct {
 	st            *store.Store
@@ -123,11 +132,20 @@ type Runner struct {
 	secrets       *secret.Box
 	maxIterations int
 	messaging     tools.Messaging
+	dynamic       DynamicToolSource
 }
 
 // WithMessaging enables the send_message tool on the runner.
 func (r *Runner) WithMessaging(m tools.Messaging) *Runner {
 	r.messaging = m
+	return r
+}
+
+// WithDynamicTools enables organization-connected HTTP and MCP tools. The
+// source is queried per run; a lookup failure only withholds connected tools
+// (built-in tools remain available).
+func (r *Runner) WithDynamicTools(src DynamicToolSource) *Runner {
+	r.dynamic = src
 	return r
 }
 
@@ -326,7 +344,25 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	for _, perm := range decision.EffectivePermissions {
 		permSet[perm] = true
 	}
-	toolDefs := r.registry.Definitions(func(perm string) bool { return permSet[perm] })
+	allowedPerm := func(perm string) bool { return permSet[perm] }
+	toolDefs := r.registry.Definitions(allowedPerm)
+	var dynReg *tools.Registry
+	if r.dynamic != nil {
+		dynTools, derr := r.dynamic.Tools(ctx)
+		if derr != nil {
+			log.Printf("[agent] load connected tools failed: %v", derr)
+		} else if len(dynTools) > 0 {
+			dynReg = tools.NewRegistry()
+			for _, t := range dynTools {
+				if t.Name == "" || t.Handler == nil || r.registry.Has(t.Name) || dynReg.Has(t.Name) {
+					continue
+				}
+				dynReg.Register(t)
+			}
+			toolDefs = append(toolDefs, dynReg.Definitions(allowedPerm)...)
+		}
+	}
+	sort.SliceStable(toolDefs, func(i, j int) bool { return toolDefs[i].Function.Name < toolDefs[j].Function.Name })
 	allowedTools := map[string]bool{}
 	toolSummaries := make([]tools.Def, 0, len(toolDefs))
 	for _, def := range toolDefs {
@@ -480,7 +516,11 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		for _, tc := range resp.ToolCalls {
 			name := tc.Function.Name
 			toolStart := time.Now()
-			toolSpan := trace.StartSpan(ctx, r.registry.Stage(name), name, map[string]any{
+			stage := r.registry.Stage(name)
+			if !r.registry.Has(name) && dynReg != nil && dynReg.Has(name) {
+				stage = dynReg.Stage(name)
+			}
+			toolSpan := trace.StartSpan(ctx, stage, name, map[string]any{
 				"arguments": clip(tc.Function.Arguments, 1000),
 			})
 			toolSpan.SetTool(name, rawJSONOrEmpty(tc.Function.Arguments))
@@ -491,7 +531,11 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 				toolErr = errors.New("tool not permitted for this agent")
 			} else {
 				var found bool
-				toolResult, found = r.registry.Execute(toolCtx, name, tc.Function.Arguments)
+				if dynReg != nil && dynReg.Has(name) && !r.registry.Has(name) {
+					toolResult, found = dynReg.Execute(toolCtx, name, tc.Function.Arguments)
+				} else {
+					toolResult, found = r.registry.Execute(toolCtx, name, tc.Function.Arguments)
+				}
 				if !found {
 					toolErr = errors.New("unknown tool")
 				} else if strings.HasPrefix(toolResult, "Error: ") {
