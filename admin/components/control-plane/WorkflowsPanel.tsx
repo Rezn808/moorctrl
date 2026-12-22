@@ -4,36 +4,28 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   adminAPI, ControlPlaneAgentView, ControlPlaneBlockInput, ControlPlaneGuardrails, ControlPlaneOverview,
-  ControlPlaneStage, ControlPlaneTeamView, ControlPlaneWorkflowBlock, ControlPlaneWorkflowIssue,
+  ControlPlaneStage, ControlPlaneTeamView, ControlPlaneWorkflowBlock, ControlPlaneWorkflowIssue, WorkflowSignalsConfig,
 } from "@/lib/api";
 import { Empty, Panel, extractErr, fmtDate } from "@/components/ui";
 import {
-  Badge, Btn, CheckChip, Field, FormGrid, InlineNote, Select, statusTone, TextInput, Toolbar,
+  Badge, Btn, CheckChip, Field, FormGrid, InlineNote, statusTone, TextInput, Toolbar,
 } from "./shared";
 import { WorkflowSequenceCanvas } from "./WorkflowSequenceCanvas";
+import { WorkflowSignalsTab } from "./WorkflowSignalsTab";
 import {
-  ChevronDown, ChevronUp, GitBranch, Layers, LayoutDashboard, ListTree, Plus, RefreshCw, Rocket, Save,
-  Trash2, Users, X,
+  Activity, GitBranch, LayoutDashboard, Plus, RefreshCw, Rocket, Save, Users, X,
 } from "lucide-react";
 
 type Props = { overview: ControlPlaneOverview; reload: () => Promise<void>; notify: (msg: string) => void };
 
-type TabKey = "overview" | "stages" | "blocks" | "sequence" | "ai-team";
+type TabKey = "overview" | "signals" | "sequence" | "ai-team";
 
 const TABS: Array<{ key: TabKey; label: string; icon: typeof GitBranch }> = [
   { key: "overview", label: "Overview", icon: LayoutDashboard },
-  { key: "stages", label: "Stages", icon: Layers },
-  { key: "blocks", label: "Blocks", icon: ListTree },
+  { key: "signals", label: "Signals", icon: Activity },
   { key: "sequence", label: "Sequence", icon: GitBranch },
   { key: "ai-team", label: "AI & Team", icon: Users },
 ];
-
-function newBlockID(): string {
-  try {
-    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return `blk-${crypto.randomUUID()}`;
-  } catch { /* fall through */ }
-  return `blk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
 
 function typeTone(type: string): string {
   switch (type) {
@@ -43,11 +35,6 @@ function typeTone(type: string): string {
     case "stage": return "#60a5fa";
     default: return "var(--text-muted)";
   }
-}
-
-function truncateLabel(value: string): string {
-  const trimmed = value.trim();
-  return trimmed.length > 120 ? trimmed.slice(0, 120).trim() : trimmed;
 }
 
 function cloneBlocks(blocks: ControlPlaneWorkflowBlock[]): ControlPlaneWorkflowBlock[] {
@@ -223,7 +210,7 @@ function SubjectCard({ title, blocks, agentByID, teamByID, stageByKey }: {
       <div style={{ fontFamily: "var(--font-mono)", fontSize: 8.5, textTransform: "uppercase", letterSpacing: "0.12em", color: "var(--text-muted)" }}>{title}</div>
       {blocks.length === 0 ? (
         <span style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.45 }}>
-          Not assigned — add an agent or team block for this stage in Blocks or Sequence.
+          Not assigned — add an agent or team block for this stage in the Sequence.
         </span>
       ) : blocks.map((block, index) => (
         <div key={block.id} style={{ borderTop: index === 0 ? "none" : "1px solid var(--border)", paddingTop: index === 0 ? 0 : 5 }}>
@@ -264,27 +251,25 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
   const [draftDescription, setDraftDescription] = useState("");
   const [changeNote, setChangeNote] = useState("");
 
-  const [blockType, setBlockType] = useState("stage");
-  const [blockStageKey, setBlockStageKey] = useState("listen");
-  const [blockAgentID, setBlockAgentID] = useState("");
-  const [blockTeamID, setBlockTeamID] = useState("");
-  const [blockLabel, setBlockLabel] = useState("");
-  const [blockGate, setBlockGate] = useState(false);
-  const [blockOnFailure, setBlockOnFailure] = useState("stop");
-  const [blockNote, setBlockNote] = useState("");
-  const [addError, setAddError] = useState("");
+  const [signalDraft, setSignalDraft] = useState<WorkflowSignalsConfig | null>(null);
 
   useEffect(() => {
     if (!selected && overview.workflows.length > 0) setSelectedID(overview.workflows[0].id);
   }, [selected, overview.workflows]);
 
   useEffect(() => {
-    if (!selected) { setDraftBlocks([]); setDraftName(""); setDraftDescription(""); return; }
+    if (!selected) {
+      setDraftBlocks([]); setDraftName(""); setDraftDescription(""); setSignalDraft(null);
+      return;
+    }
     setDraftBlocks(cloneBlocks(selected.blocks));
     setDraftName(selected.name);
     setDraftDescription(selected.description);
     setChangeNote("");
-    setAddError("");
+    setSignalDraft(selected.signals_config ? {
+      daily_quota: selected.signals_config.daily_quota,
+      signals: selected.signals_config.signals.map(sig => ({ ...sig, tracked: [...sig.tracked] })),
+    } : null);
   }, [selectedID, selected?.version, selected?.id]);
 
   const editable = canMutate && Boolean(selected) && selected?.status !== "archived";
@@ -309,6 +294,10 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
   const gateBlocksCount = draftBlocks.filter(b => b.type === "gate").length;
   const reviewBlocksCount = draftBlocks.filter(b => b.type === "gate" || b.approval_gate).length;
   const ownedStagesCount = new Set(draftBlocks.filter(b => (b.type === "agent" || b.type === "team") && b.stage).map(b => b.stage)).size;
+  const liveSignals = signalDraft || selected?.signals_config || null;
+  const signalList = liveSignals?.signals || [];
+  const enabledSignals = signalList.filter(sig => sig.enabled);
+  const trackedSourceCount = enabledSignals.reduce((total, sig) => total + sig.tracked.length, 0);
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
@@ -340,73 +329,6 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
     } finally {
       setBusy("");
     }
-  };
-
-  const addBlock = () => {
-    setAddError(""); setMsg("");
-    if (draftBlocks.length >= catalog.limits.max_workflow_blocks) {
-      setAddError(`A workflow can have at most ${catalog.limits.max_workflow_blocks} blocks.`);
-      return;
-    }
-    const stage = stageByKey.get(blockStageKey);
-    const block: ControlPlaneWorkflowBlock = {
-      id: newBlockID(), type: blockType, label: "", approval_gate: blockGate,
-      on_failure: blockOnFailure,
-    };
-    if (blockType !== "gate" || blockStageKey) block.stage = blockStageKey || undefined;
-    if (blockType === "agent") {
-      const agent = agentByID.get(blockAgentID);
-      if (!agent) { setAddError("Choose an agent for this block."); return; }
-      if (!stage) { setAddError("Choose a workflow stage for this agent block."); return; }
-      block.agent_id = agent.id;
-      block.label = truncateLabel(blockLabel) || truncateLabel(`${agent.name} · ${stage.label}`);
-    } else if (blockType === "team") {
-      const team = teamByID.get(blockTeamID);
-      if (!team) { setAddError("Choose a team for this block."); return; }
-      if (!stage) { setAddError("Choose a workflow stage for this team block."); return; }
-      block.team_id = team.id;
-      block.label = truncateLabel(blockLabel) || truncateLabel(`${team.name} · ${stage.label}`);
-    } else if (blockType === "stage") {
-      if (!stage) { setAddError("Choose a workflow stage."); return; }
-      block.label = truncateLabel(blockLabel) || stage.label;
-    } else {
-      block.label = truncateLabel(blockLabel) || "Approval gate";
-      block.approval_gate = true;
-    }
-    if (blockNote.trim()) block.note = blockNote.trim().slice(0, 300);
-    setDraftBlocks(cur => [...cur, block]);
-    setBlockLabel(""); setBlockNote(""); setAddError("");
-    setMsg(`Added "${block.label}" to the local draft — save a new version to persist it.`);
-  };
-
-  const addStageBlock = (stageKey: string) => {
-    const stage = stageByKey.get(stageKey);
-    if (!stage) return;
-    if (draftBlocks.length >= catalog.limits.max_workflow_blocks) {
-      setError(`A workflow can have at most ${catalog.limits.max_workflow_blocks} blocks.`);
-      return;
-    }
-    const block: ControlPlaneWorkflowBlock = {
-      id: newBlockID(), type: "stage", stage: stage.key, label: stage.label,
-      approval_gate: false, on_failure: "stop", note: stage.description.slice(0, 300),
-    };
-    setDraftBlocks(cur => [...cur, block]);
-    setError("");
-    setMsg(`Added "${stage.label}" stage block to the local draft — save a new version to persist it.`);
-  };
-
-  const moveBlock = (index: number, direction: -1 | 1) => {
-    setDraftBlocks(cur => {
-      const target = index + direction;
-      if (target < 0 || target >= cur.length) return cur;
-      const next = [...cur];
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
-  };
-  const removeBlock = (index: number) => {
-    setDraftBlocks(cur => cur.filter((_, i) => i !== index));
-    setMsg("");
   };
 
   const discardChanges = () => {
@@ -452,16 +374,23 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
     }
   };
 
-  const onBlockTypeChange = (value: string) => {
-    setBlockType(value);
-    setAddError("");
-    if (value === "gate") setBlockGate(true);
-    else if (value === "stage") setBlockGate(false);
-    else setBlockGate(blockStageKey === "execute");
-  };
-  const onBlockStageChange = (value: string) => {
-    setBlockStageKey(value);
-    if (blockType === "agent" || blockType === "team") setBlockGate(value === "execute");
+  const saveSignals = async () => {
+    if (!selected || !signalDraft) return;
+    setBusy("signals"); setError(""); setMsg("");
+    try {
+      const r = await adminAPI.updateWorkflowSignals(selected.id, signalDraft);
+      const savedCfg = r.data.workflow.signals_config;
+      setSignalDraft({
+        daily_quota: savedCfg.daily_quota,
+        signals: savedCfg.signals.map(sig => ({ ...sig, tracked: [...sig.tracked] })),
+      });
+      notify(`Signals saved for "${selected.name}".`);
+      await reload();
+    } catch (e: unknown) {
+      setError(extractErr(e));
+    } finally {
+      setBusy("");
+    }
   };
 
   const summaryName = draftName || selected?.name || "";
@@ -529,7 +458,7 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
                 <CheckChip checked={startCanonical} onChange={() => setStartCanonical(v => !v)}>
                   Start from the canonical 11-stage pipeline (listen → learn)
                 </CheckChip>
-                {!startCanonical && <InlineNote>Starts blank. Add stage, agent, team and approval-gate blocks in the Blocks or Sequence tab, then publish when ready.</InlineNote>}
+                {!startCanonical && <InlineNote>Starts blank. Add stage, agent, team and approval-gate blocks from the Sequence library, then publish when ready.</InlineNote>}
               </div>
               <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
                 <Btn variant="primary" onClick={() => void createWorkflow()} disabled={busy === "create"}>{busy === "create" ? "Creating…" : "Create workflow"}</Btn>
@@ -667,38 +596,38 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
                 </Section>
 
                 <Section
-                  title="Pipeline & sequence"
-                  subtitle="Stage coverage and the ordered draft blocks executed by this workflow."
+                  title="Signals & sequence"
+                  subtitle="Which inbound events this workflow listens for, and the ordered draft blocks executed when it runs."
                   right={
                     <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
-                      <button type="button" onClick={() => setTab("blocks")} style={linkButtonStyle}>Edit blocks</button>
+                      <button type="button" onClick={() => setTab("signals")} style={linkButtonStyle}>Edit signals</button>
                       <button type="button" onClick={() => setTab("sequence")} style={linkButtonStyle}>Edit sequence</button>
                     </span>
                   }
                 >
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(280px, 100%), 1fr))", gap: 8 }}>
                     <div style={{ display: "grid", gap: 5 }}>
-                      <div style={{ fontFamily: "var(--font-mono)", fontSize: 8.5, textTransform: "uppercase", letterSpacing: "0.12em", color: "var(--text-muted)" }}>Stages</div>
+                      <div style={sectionSubLabel}>Signals</div>
                       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 11 }}>
-                        <span><strong>{coveredCount}</strong> of {catalog.stages.length} covered</span>
-                        <span><strong>{draftBlocks.length}</strong> block{draftBlocks.length === 1 ? "" : "s"}</span>
-                        <span><strong>{gateBlocksCount}</strong> gate{gateBlocksCount === 1 ? "" : "s"}</span>
-                        <span><strong>{reviewBlocksCount}</strong> requiring review</span>
+                        <span><strong>{enabledSignals.length}</strong> of {signalList.length} signals enabled</span>
+                        <span><strong>{liveSignals?.daily_quota ?? 90}</strong> checks/day</span>
+                        <span><strong>{trackedSourceCount}</strong> tracked source{trackedSourceCount === 1 ? "" : "s"}</span>
                       </div>
-                      {coveredCount === 0 ? (
-                        <span style={{ fontSize: 10, color: "var(--text-muted)" }}>No stages covered yet — add stage blocks in Blocks or Sequence.</span>
+                      {enabledSignals.length === 0 ? (
+                        <span style={{ fontSize: 10, color: "var(--text-muted)" }}>No signals enabled yet — turn signals on in the Signals tab.</span>
                       ) : (
                         <div style={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
-                          {catalog.stages.filter(st => coveredStages.has(st.key)).map(st => (
-                            <span key={st.key} style={{ ...chipStyle, borderColor: `${typeTone("stage")}66` }}>
-                              {st.label} <span style={{ color: typeTone("stage"), fontSize: 8 }}>covered</span>
+                          {enabledSignals.map(sig => (
+                            <span key={sig.key} style={{ ...chipStyle, borderColor: "#60a5fa66" }}>
+                              {sig.label}
+                              <span style={{ color: "var(--text-muted)", fontSize: 8, marginLeft: 3 }}>· {sig.tracked.length} tracked</span>
                             </span>
                           ))}
                         </div>
                       )}
                     </div>
                     <div style={{ display: "grid", gap: 5 }}>
-                      <div style={{ fontFamily: "var(--font-mono)", fontSize: 8.5, textTransform: "uppercase", letterSpacing: "0.12em", color: "var(--text-muted)" }}>Sequence</div>
+                      <div style={sectionSubLabel}>Sequence</div>
                       {draftBlocks.length === 0 ? (
                         <span style={{ fontSize: 10, color: "var(--text-muted)" }}>No blocks yet — apply a template in Sequence.</span>
                       ) : (
@@ -716,7 +645,7 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
                             ))}
                           </div>
                           <span style={{ fontSize: 10, color: "var(--text-muted)" }}>
-                            {draftBlocks.length} blocks · {agentBlocksCount} agent · {teamBlocksCount} team · {stageBlocksCount} stage · {gateBlocksCount} gate
+                            {draftBlocks.length} blocks · {agentBlocksCount} agent · {teamBlocksCount} team · {stageBlocksCount} stage · {gateBlocksCount} gate · {reviewBlocksCount} requiring review
                           </span>
                         </>
                       )}
@@ -782,189 +711,19 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
               </div>
             )}
 
-            {/* ── Stages ───────────────────────────────────────────────────── */}
-            {tab === "stages" && (
-              <div style={{ display: "grid", gap: 7 }}>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(130px, 100%), 1fr))", gap: 6 }}>
-                  <StatCell label="Stages covered" value={`${coveredCount} / ${catalog.stages.length}`} tone={coveredCount === catalog.stages.length ? "#4ade80" : undefined} />
-                  <StatCell label="Stage blocks" value={stageBlocksCount} tone="#60a5fa" />
-                  <StatCell label="Agent blocks" value={agentBlocksCount} tone="#4ade80" />
-                  <StatCell label="Team blocks" value={teamBlocksCount} tone="#c084fc" />
-                  <StatCell label="Approval gates" value={gateBlocksCount} tone="#fbbf24" />
-                  <StatCell label="Coverage" value={`${Math.round((coveredCount / Math.max(1, catalog.stages.length)) * 100)}%`} />
-                </div>
-                <Section
-                  title="Canonical pipeline"
-                  subtitle="Every canonical stage from Listen to Learn. Add a stage block to cover a missing stage; agent and team blocks assign ownership to the stage they are placed on."
-                  right={<span style={{ fontSize: 10, color: "var(--text-muted)" }}>{editable ? "Draft edits — save a new version to persist" : "Read-only"}</span>}
-                >
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(250px, 100%), 1fr))", gap: 6 }}>
-                    {catalog.stages.map(st => {
-                      const atStage = draftBlocks.filter(b => b.stage === st.key);
-                      const hasStageBlock = atStage.some(b => b.type === "stage");
-                      const covered = atStage.length > 0;
-                      return (
-                        <div key={st.key} style={{
-                          border: `1px solid ${covered ? "#4ade8055" : "var(--border)"}`,
-                          borderLeft: `2px solid ${covered ? "#4ade80" : "var(--border)"}`,
-                          background: "var(--bg-primary)", padding: "7px 8px", display: "grid", gap: 4, alignContent: "start",
-                        }}>
-                          <div style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
-                            <span style={{ fontFamily: "var(--font-mono)", fontSize: 9, color: "var(--text-muted)" }}>{String(st.index).padStart(2, "0")}</span>
-                            <strong style={{ fontSize: 12 }}>{st.name}</strong>
-                            <Badge tone={covered ? "#4ade80" : "#94a3b8"}>{covered ? "covered" : "not covered"}</Badge>
-                            <span style={{ fontFamily: "var(--font-mono)", fontSize: 9, color: "var(--text-muted)" }}>{st.key}</span>
-                          </div>
-                          <p style={{ fontSize: 10.5, color: "var(--text-muted)", lineHeight: 1.5, margin: 0 }}>{st.description}</p>
-                          {atStage.length > 0 ? (
-                            <div style={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
-                              {atStage.map(b => (
-                                <span key={b.id} style={{ ...chipStyle, borderColor: `${typeTone(b.type)}66` }}>
-                                  <span style={{ color: typeTone(b.type), fontSize: 8, textTransform: "uppercase", fontWeight: 700 }}>{b.type}</span>
-                                  {b.label}
-                                </span>
-                              ))}
-                            </div>
-                          ) : (
-                            <span style={{ fontSize: 10, color: "var(--text-muted)" }}>No block covers this stage yet.</span>
-                          )}
-                          {editable && !hasStageBlock && (
-                            <div>
-                              <button type="button" onClick={() => addStageBlock(st.key)} style={smallButtonStyle} aria-label={`Add stage block for ${st.name}`}>
-                                <Plus size={11} /> Add stage block
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </Section>
-              </div>
-            )}
-
-            {/* ── Blocks ───────────────────────────────────────────────────── */}
-            {tab === "blocks" && (
-              <div style={{ display: "grid", gap: 7 }}>
-                <Section
-                  title="Blocks"
-                  subtitle={`${draftBlocks.length} of ${catalog.limits.max_workflow_blocks} blocks. Reorder or remove blocks, or edit fields in the Sequence inspector, then save a new version.`}
-                >
-                  {draftBlocks.length === 0 ? <Empty>No blocks yet. Add a stage, AI agent, AI team or approval gate below, or apply a template in Sequence.</Empty> : (
-                    <div style={{ display: "grid", gap: 6 }}>
-                      {draftBlocks.map((block, index) => {
-                        const agent = block.agent_id ? agentByID.get(block.agent_id) : undefined;
-                        const team = block.team_id ? teamByID.get(block.team_id) : undefined;
-                        const blockErrors = displayIssues.filter(i => i.block_id === block.id && i.severity === "error");
-                        const blockWarnings = displayIssues.filter(i => i.block_id === block.id && i.severity === "warning");
-                        return (
-                          <div key={block.id} style={{
-                            display: "flex", gap: 8, alignItems: "flex-start",
-                            border: `1px solid ${blockErrors.length ? "#f8717155" : "var(--border)"}`,
-                            borderRadius: 0, padding: "5px 7px", background: "var(--bg-primary)",
-                          }}>
-                            <div style={{ fontSize: 10, color: "var(--text-muted)", width: 20, paddingTop: 2, textAlign: "right" }}>{index + 1}</div>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <div style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
-                                <Badge tone={typeTone(block.type)}>{block.type}</Badge>
-                                <strong style={{ fontSize: 12 }}>{block.label || "(no label)"}</strong>
-                                {block.stage && <Badge tone="#94a3b8">{stageByKey.get(block.stage)?.label || block.stage}</Badge>}
-                                {block.approval_gate && <Badge tone="#fbbf24">approval gate</Badge>}
-                                <Badge>on failure: {block.on_failure || "stop"}</Badge>
-                                {typeof block.x === "number" && typeof block.y === "number" && (
-                                  <span style={{ fontFamily: "var(--font-mono)", fontSize: 9, color: "var(--text-muted)" }}>x {Math.round(block.x)} · y {Math.round(block.y)}</span>
-                                )}
-                                <span style={{ fontFamily: "var(--font-mono)", fontSize: 9, color: "var(--text-muted)" }}>{block.id}</span>
-                              </div>
-                              <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 3 }}>
-                                {block.type === "agent" && (agent
-                                  ? <>Agent: {agent.name} · {agent.status} · {agent.autonomy} · skills: {agent.effective_skills.length ? agent.effective_skills.join(", ") : "none"}</>
-                                  : <>Agent: {block.agent_id || "—"} (missing)</>)}
-                                {block.type === "team" && (team
-                                  ? <>Team: {team.name} · {team.status} · {team.orchestration_mode} · {team.members.length} member{team.members.length === 1 ? "" : "s"}</>
-                                  : <>Team: {block.team_id || "—"} (missing)</>)}
-                                {block.type === "stage" && (stageByKey.get(block.stage || "")?.description || "")}
-                                {block.type === "gate" && "Human approval checkpoint. Always requires review."}
-                                {block.note ? ` · ${block.note}` : ""}
-                              </div>
-                              {blockErrors.map((issue, i) => <div key={`e${i}`} style={{ fontSize: 10, color: "#fca5a5", marginTop: 3 }}>✕ {issue.message}</div>)}
-                              {blockWarnings.map((issue, i) => <div key={`w${i}`} style={{ fontSize: 10, color: "#fbbf24", marginTop: 3 }}>! {issue.message}</div>)}
-                            </div>
-                            {editable && (
-                              <div style={{ display: "flex", gap: 3 }}>
-                                <Btn variant="ghost" onClick={() => moveBlock(index, -1)} disabled={index === 0} title="Move up" aria-label={`Move ${block.label || block.type} up`}><ChevronUp size={13} /></Btn>
-                                <Btn variant="ghost" onClick={() => moveBlock(index, 1)} disabled={index === draftBlocks.length - 1} title="Move down" aria-label={`Move ${block.label || block.type} down`}><ChevronDown size={13} /></Btn>
-                                <Btn variant="danger" onClick={() => removeBlock(index)} title="Remove block" aria-label={`Remove ${block.label || block.type}`}><Trash2 size={12} /></Btn>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </Section>
-
-                {editable && (
-                  <Section
-                    title="Add block"
-                    subtitle="Add a stage, AI agent, AI team or approval gate to the local draft. New blocks default to a human approval gate on the Execute stage; you can also drag blocks from the Sequence library."
-                  >
-                    {addError && <div style={{ color: "#fca5a5", fontSize: 12, marginBottom: 8 }}>{addError}</div>}
-                    <FormGrid cols={3}>
-                      <Field label="Block type" required>
-                        <Select value={blockType} onChange={e => onBlockTypeChange(e.target.value)} aria-label="New block type">
-                          {catalog.block_types.map(bt => <option key={bt.key} value={bt.key}>{bt.label} — {bt.description}</option>)}
-                        </Select>
-                      </Field>
-                      <Field label={blockType === "gate" ? "Stage (optional)" : "Stage"} required={blockType !== "gate"}>
-                        <Select value={blockStageKey} onChange={e => onBlockStageChange(e.target.value)} aria-label="New block stage">
-                          {blockType === "gate" && <option value="">(any stage)</option>}
-                          {catalog.stages.map(st => <option key={st.key} value={st.key}>{st.label} · {st.name}</option>)}
-                        </Select>
-                      </Field>
-                      {blockType === "agent" && (
-                        <Field label="Agent" required hint="Only active agents with a satisfied skill for the stage pass publish checks.">
-                          <Select value={blockAgentID} onChange={e => setBlockAgentID(e.target.value)} aria-label="New block agent">
-                            <option value="">Select agent…</option>
-                            {activeAgents.map(a => <option key={a.id} value={a.id}>{a.name} · {a.status} · {a.autonomy}</option>)}
-                          </Select>
-                        </Field>
-                      )}
-                      {blockType === "team" && (
-                        <Field label="Team" required hint="Only active teams with an active member covering the stage pass publish checks.">
-                          <Select value={blockTeamID} onChange={e => setBlockTeamID(e.target.value)} aria-label="New block team">
-                            <option value="">Select team…</option>
-                            {activeTeams.map(t => <option key={t.id} value={t.id}>{t.name} · {t.status} · {t.orchestration_mode}</option>)}
-                          </Select>
-                        </Field>
-                      )}
-                      <Field label="Label" hint="Optional. A default label is built from the block type.">
-                        <TextInput value={blockLabel} maxLength={120} onChange={e => setBlockLabel(e.target.value)} placeholder="e.g. Qualification pod" aria-label="New block label" />
-                      </Field>
-                      <Field label="On failure">
-                        <Select value={blockOnFailure} onChange={e => setBlockOnFailure(e.target.value)} aria-label="New block on failure">
-                          {catalog.on_failure_modes.map(m => <option key={m} value={m}>{m}</option>)}
-                        </Select>
-                      </Field>
-                      <Field label="Approval gate" hint={blockType === "gate" ? "Approval gates always require human review." : "Required for human review before the next block acts."}>
-                        <CheckChip checked={blockType === "gate" ? true : blockGate} disabled={blockType === "gate"}
-                          onChange={() => setBlockGate(v => !v)}>
-                          Require human approval
-                        </CheckChip>
-                      </Field>
-                    </FormGrid>
-                    <div style={{ marginTop: 10 }}>
-                      <Field label="Note" hint="Optional short note shown on the block (max 300 characters).">
-                        <TextInput value={blockNote} maxLength={300} onChange={e => setBlockNote(e.target.value)} placeholder="Why this block exists." aria-label="New block note" />
-                      </Field>
-                    </div>
-                    <div style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}>
-                      <Btn variant="primary" onClick={addBlock}><Plus size={13} /> Add block to draft</Btn>
-                      <InlineNote>Not saved yet — use “Save new version” above to persist the draft.</InlineNote>
-                    </div>
-                  </Section>
-                )}
-              </div>
+            {/* ── Signals ──────────────────────────────────────────────────── */}
+            {tab === "signals" && (
+              signalDraft ? (
+                <WorkflowSignalsTab
+                  workflowId={selected.id}
+                  config={signalDraft}
+                  saved={selected.signals_config}
+                  editable={editable}
+                  saving={busy === "signals"}
+                  onChange={setSignalDraft}
+                  onSave={() => void saveSignals()}
+                />
+              ) : <Empty>Signals configuration is unavailable for this workflow.</Empty>
             )}
 
             {/* ── Sequence ─────────────────────────────────────────────────── */}
@@ -991,7 +750,7 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
                 </div>
                 <Section
                   title="Stage ownership"
-                  subtitle="Which AI agents and teams own each stage of this workflow. Assign owners by adding agent or team blocks in Blocks or the Sequence inspector."
+                  subtitle="Which AI agents and teams own each stage of this workflow. Assign owners by adding agent or team blocks from the Sequence block library or inspector."
                   right={
                     <span style={{ display: "inline-flex", gap: 5, flexWrap: "wrap" }}>
                       <Link href="/operations?tab=agents" style={linkButtonStyle}>AI Agents →</Link>
@@ -1030,7 +789,7 @@ export function WorkflowsPanel({ overview, reload, notify }: Props) {
                   </div>
                   {ownedStagesCount === 0 && (
                     <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5, marginTop: 6 }}>
-                      No agent or team block owns a stage yet. Add one from the Sequence block library or the Blocks tab so this workflow can pass publish checks.
+                      No agent or team block owns a stage yet. Add one from the Sequence block library so this workflow can pass publish checks.
                     </div>
                   )}
                 </Section>
@@ -1088,8 +847,6 @@ const linkButtonStyle: React.CSSProperties = {
   border: "1px solid var(--border)", background: "var(--bg-secondary)", color: "var(--accent)",
   textDecoration: "none", fontSize: 11, fontFamily: "inherit", cursor: "pointer",
 };
-const smallButtonStyle: React.CSSProperties = {
-  display: "inline-flex", gap: 3, alignItems: "center", padding: "3px 6px", borderRadius: 0,
-  border: "1px solid var(--border)", background: "var(--bg-secondary)", color: "var(--text-primary)",
-  cursor: "pointer", fontSize: 10, fontFamily: "inherit",
+const sectionSubLabel: React.CSSProperties = {
+  fontFamily: "var(--font-mono)", fontSize: 8.5, textTransform: "uppercase", letterSpacing: "0.12em", color: "var(--text-muted)",
 };

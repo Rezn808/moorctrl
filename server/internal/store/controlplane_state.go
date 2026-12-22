@@ -129,6 +129,7 @@ type CPWorkflow struct {
 	Version          int                 `json:"version"`
 	PublishedVersion *int                `json:"published_version"`
 	Blocks           []CPWorkflowBlock   `json:"blocks"`
+	SignalsConfig    json.RawMessage     `json:"signals_config"`
 	Versions         []CPWorkflowVersion `json:"versions"`
 	CreatedAt        time.Time           `json:"created_at"`
 	UpdatedAt        time.Time           `json:"updated_at"`
@@ -413,7 +414,7 @@ func LoadCPWorkflows(ctx context.Context, q CPDB) ([]CPWorkflow, error) {
 		return nil, err
 	}
 	rows, err := q.QueryContext(ctx, `SELECT id, key, name, description, status, builtin, version, published_version,
-		blocks, created_at, updated_at
+		blocks, signals_config, created_at, updated_at
 		FROM agent_workflows WHERE org_id = $1 ORDER BY builtin DESC, lower(name), id`, org)
 	if err != nil {
 		return nil, err
@@ -424,9 +425,9 @@ func LoadCPWorkflows(ctx context.Context, q CPDB) ([]CPWorkflow, error) {
 	for rows.Next() {
 		var wf CPWorkflow
 		var published sql.NullInt32
-		var blocksRaw []byte
+		var blocksRaw, signalsRaw []byte
 		if err := rows.Scan(&wf.ID, &wf.Key, &wf.Name, &wf.Description, &wf.Status, &wf.Builtin, &wf.Version,
-			&published, &blocksRaw, &wf.CreatedAt, &wf.UpdatedAt); err != nil {
+			&published, &blocksRaw, &signalsRaw, &wf.CreatedAt, &wf.UpdatedAt); err != nil {
 			return nil, err
 		}
 		wf.Key = strings.ToLower(strings.TrimSpace(wf.Key))
@@ -443,6 +444,7 @@ func LoadCPWorkflows(ctx context.Context, q CPDB) ([]CPWorkflow, error) {
 		if wf.Blocks == nil {
 			wf.Blocks = []CPWorkflowBlock{}
 		}
+		wf.SignalsConfig = controlplane.EnsureSignalsConfig(signalsRaw)
 		wf.Versions = []CPWorkflowVersion{}
 		byID[wf.ID] = len(workflows)
 		workflows = append(workflows, wf)
@@ -486,11 +488,11 @@ func LockCPWorkflow(ctx context.Context, q CPDB, workflowID string) (CPWorkflow,
 	}
 	var wf CPWorkflow
 	var published sql.NullInt32
-	var blocksRaw []byte
+	var blocksRaw, signalsRaw []byte
 	err := q.QueryRowContext(ctx, `SELECT id, key, name, description, status, builtin, version, published_version,
-		blocks, created_at, updated_at FROM agent_workflows WHERE id=$1 AND org_id=$2 FOR UPDATE`, workflowID, org).
+		blocks, signals_config, created_at, updated_at FROM agent_workflows WHERE id=$1 AND org_id=$2 FOR UPDATE`, workflowID, org).
 		Scan(&wf.ID, &wf.Key, &wf.Name, &wf.Description, &wf.Status, &wf.Builtin, &wf.Version, &published,
-			&blocksRaw, &wf.CreatedAt, &wf.UpdatedAt)
+			&blocksRaw, &signalsRaw, &wf.CreatedAt, &wf.UpdatedAt)
 	if err != nil {
 		return CPWorkflow{}, err
 	}
@@ -507,6 +509,7 @@ func LockCPWorkflow(ctx context.Context, q CPDB, workflowID string) (CPWorkflow,
 	if wf.Blocks == nil {
 		wf.Blocks = []CPWorkflowBlock{}
 	}
+	wf.SignalsConfig = controlplane.EnsureSignalsConfig(signalsRaw)
 	return wf, nil
 }
 

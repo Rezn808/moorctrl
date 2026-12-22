@@ -257,6 +257,38 @@ Adds one block (same block fields plus optional `position`, `change_note`). Crea
 
 Publishes the current version if there are no blocking issues. Blocking issues return `409 {"error": "Workflow has blocking issues and cannot be published", "issues": [...]}`. Publishing an already-published current version returns `{"workflow": …, "unchanged": true}`.
 
+#### `PATCH /api/admin/agent/control-plane/workflows/{id}/signals`
+
+Requires `agent:/operations`. Saves the Signals tab configuration for a workflow without bumping its block version or changing publish status. Body:
+
+```json
+{
+  "signals_config": {
+    "daily_quota": 120,
+    "signals": [
+      { "key": "inbound_message", "enabled": true, "tracked": ["vip", "late checkout"] },
+      { "key": "connected_tool", "enabled": true },
+      { "key": "web_research", "enabled": false, "tracked": ["rates"] }
+    ]
+  }
+}
+```
+
+- `daily_quota` 1–2000 (default 90). Omitted signals are stored disabled with no tracked sources; empty `signals_config` (`{}` or `null`) resets to the defaults.
+- Catalog keys (10): `inbound_message`, `contact_added`, `playbook_run`, `manual_run`, `agent_run`, `connected_tool`, `web_research` (instrumented) and `social_mention`, `webhook_event`, `scheduled_check` (planned / not instrumented). Unknown or duplicate keys → `400`.
+- `tracked` accepts up to 20 strings per signal, each ≤ 80 characters; values are trimmed and deduplicated case-insensitively. Labels, categories and descriptions always come from the server catalog (client-supplied copies are ignored).
+- Every workflow view includes `signals_config` with the full catalog in canonical order. Saving is audited `control.workflow.signals.update` with before/after snapshots. Returns `{"workflow": WorkflowView}`; `404` for unknown workflows or another organization's workflow; `409` for archived workflows.
+
+#### `GET /api/admin/agent/control-plane/workflows/{id}/signals/telemetry`
+
+Requires `agent:/operations` or `agent:/policies`. Returns last-7-days event counts for the organization's instrumented signals:
+
+```json
+{ "telemetry": { "inbound_message": 12, "contact_added": 3, "playbook_run": 0, "manual_run": 0, "agent_run": 5, "connected_tool": 2, "web_research": 1 } }
+```
+
+Counts come from inbound `agent_messages`, `agent_contacts`, `agent_playbook_runs` (all and manual), `agent_trace_runs` (`agent.run`), and `agent_trace_spans` matching the organization's currently connected tool names or `search_web` / `fetch_url`. Planned signals are omitted (the console shows “—”). Returns `404` for unknown or other-organization workflows.
+
 ### `POST /api/admin/agent/control-plane/authorize`
 
 Pure, explainable decision endpoint (no side effects). Any subset of the targeting fields may be supplied:

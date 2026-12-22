@@ -299,7 +299,8 @@ func cpAuditWorkflow(wf store.CPWorkflow) map[string]any {
 	}
 	return map[string]any{
 		"key": wf.Key, "name": wf.Name, "status": wf.Status, "version": wf.Version,
-		"published_version": published, "blocks": wf.Blocks, "change_note": "",
+		"published_version": published, "blocks": wf.Blocks,
+		"signals_config": json.RawMessage(controlplane.EnsureSignalsConfig(wf.SignalsConfig)), "change_note": "",
 	}
 }
 

@@ -701,6 +701,20 @@ export interface ControlPlaneWorkflowBlock {
   y?: number;
 }
 
+export interface WorkflowSignal {
+  key: string;
+  label: string;
+  category: string;
+  description: string;
+  enabled: boolean;
+  tracked: string[];
+}
+
+export interface WorkflowSignalsConfig {
+  daily_quota: number;
+  signals: WorkflowSignal[];
+}
+
 export interface ControlPlaneWorkflowVersion {
   version: number;
   name: string;
@@ -728,6 +742,7 @@ export interface ControlPlaneWorkflowView {
   version: number;
   published_version: number | null;
   blocks: ControlPlaneWorkflowBlock[];
+  signals_config: WorkflowSignalsConfig;
   versions: ControlPlaneWorkflowVersion[];
   issues: ControlPlaneWorkflowIssue[];
   block_count: number;
@@ -1119,6 +1134,10 @@ export const adminAPI = {
     api.post<{ workflow: ControlPlaneWorkflowView; block: ControlPlaneWorkflowBlock }>(`/admin/agent/control-plane/workflows/${id}/blocks`, data),
   publishControlPlaneWorkflow: (id: string) =>
     api.post<{ workflow: ControlPlaneWorkflowView; unchanged?: boolean }>(`/admin/agent/control-plane/workflows/${id}/publish`),
+  updateWorkflowSignals: (id: string, signalsConfig: WorkflowSignalsConfig) =>
+    api.patch<{ workflow: ControlPlaneWorkflowView }>(`/admin/agent/control-plane/workflows/${id}/signals`, { signals_config: signalsConfig }),
+  getWorkflowSignalTelemetry: (id: string) =>
+    api.get<{ telemetry: Record<string, number> }>(`/admin/agent/control-plane/workflows/${id}/signals/telemetry`),
   authorizeControlPlane: (data: ControlPlaneAuthorizationInput) =>
     api.post<ControlPlaneAuthorizationDecision>("/admin/agent/control-plane/authorize", data),
 

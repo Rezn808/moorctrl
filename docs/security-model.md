@@ -208,6 +208,10 @@ Channel connections (`agent_channel_connections`, currently provider `photon`) h
 - **Runtime errors fail closed.** Unknown tools, disabled tools, revoked permissions, missing or expired MCP sessions, undecryptable headers, redirects, non-2xx responses, timeouts and JSON-RPC tool errors are returned to the model as `Error: …` strings and recorded on failed spans; they never crash the run. A failed MCP refresh stores `status: "error"` with `last_error` but keeps cached tools; disabling the server or a tool removes it from subsequent runs immediately. Deleting a tool/server removes it from subsequent runs.
 - **No per-call approval queue for connected tools.** The human approval queue applies to outbound messaging (agents, playbooks and manual replies). Connected tools execute when an authorized agent calls them during an approved run; guardrails are the required AI permissions, agent autonomy (execution autonomy requires an execution permission), team ceilings/guardrails, and keeping high-risk tools out of autonomous agents. Only remote MCP over Streamable HTTP with static header auth is supported (no stdio process spawning, no MCP OAuth flow).
 
+### Workflow signals configuration
+
+- **Workflow signals config.** `signals_config` on each workflow is validated against the server-side catalog (10 known keys, daily quota 1–2000, tracked sources trimmed/deduplicated, max 20 per signal, each ≤ 80 chars); labels, categories and descriptions cannot be spoofed by the client. Saving requires Agent Operations, is tenant-scoped (other organizations' workflow ids return 404) and is audited `control.workflow.signals.update` with before/after snapshots. Signal telemetry is read-only for Agent Operations or Policies tabs and counts only the caller's organization. Signals config is stored intent for the workflow; planned signals are not executed by any runtime yet and enabling them only records a planned rule (the console marks them “Not instrumented”).
+
 ## 8. Audit trail
 
 Every control-plane mutation writes an `agent_admin_audit` row with the actor (user id + email), action, target type/id, before/after snapshots and reason:
@@ -215,7 +219,7 @@ Every control-plane mutation writes an `agent_admin_audit` row with the actor (u
 - `control.agent.create`, `control.agent.update`, `control.agent.status`
 - `control.skill.create`, `control.skill.update`
 - `control.team.create`, `control.team.update`, `control.team.status`
-- `control.workflow.create`, `control.workflow.update`, `control.workflow.block.add`, `control.workflow.publish`
+- `control.workflow.create`, `control.workflow.update`, `control.workflow.block.add`, `control.workflow.publish`, `control.workflow.signals.update`
 - `provider.create`, `provider.update`, `provider.delete`
 - `operator.create`, `operator.update`, `operator.delete`
 

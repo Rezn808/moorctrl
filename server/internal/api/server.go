@@ -100,6 +100,9 @@ func (s *Server) Router() http.Handler {
 	api.HandleFunc("/admin/agent/control-plane/workflows/{id}", s.requireMutate(s.handleCPUpdateWorkflow)).Methods(http.MethodPatch)
 	api.HandleFunc("/admin/agent/control-plane/workflows/{id}/blocks", s.requireMutate(s.handleCPAddWorkflowBlock)).Methods(http.MethodPost)
 	api.HandleFunc("/admin/agent/control-plane/workflows/{id}/publish", s.requireMutate(s.handleCPPublishWorkflow)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/control-plane/workflows/{id}/signals", s.requireMutate(s.handleCPUpdateWorkflowSignals)).Methods(http.MethodPatch)
+	api.HandleFunc("/admin/agent/control-plane/workflows/{id}/signals/telemetry",
+		s.requireTabs(s.handleCPGetWorkflowSignalTelemetry, access.TabOperations, access.TabPolicies)).Methods(http.MethodGet)
 
 	// Model provider connections: any console tab may list them (API keys are
 	// never returned); mutations and model discovery require Agent Operations.
