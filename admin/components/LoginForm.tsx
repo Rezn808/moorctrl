@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Anchor } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -27,6 +28,7 @@ const labelStyle: React.CSSProperties = {
 };
 
 export function LoginForm() {
+  const router = useRouter();
   const { login, signup } = useAuth();
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [orgName, setOrgName] = useState("");
@@ -46,6 +48,8 @@ export function LoginForm() {
         await signup({
           email: email.trim(), password, first_name: firstName.trim(), last_name: lastName.trim(), org_name: orgName.trim(),
         });
+        // New organizations land on the Get started wizard.
+        router.push("/onboarding");
       } else {
         await login(email.trim(), password);
       }

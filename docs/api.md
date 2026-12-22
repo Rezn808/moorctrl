@@ -571,6 +571,81 @@ Agents holding `ai:message.send` can call `send_message` with `{"to": "+15551230
 
 `message.send` jobs call `POST {MOORCTL_PHOTON_API_BASE_URL}/v1/projects/{project_id}/messages` with `Authorization: Bearer <decrypted channel key>`, `Idempotency-Key: <message id>` and body `{"spaceId": conversation.external_space_id, "senderId": conversation.provider_sender_id || channel.default_sender_id, "content": {"type": "text", "format": "plain", "text": body}}`. Success records `sent`, `sent_at` and `provider_message_id` (and marks the approval `sent`); failures mark the message `failed` with a bounded error and retry with the job backoff.
 
+## Playbooks and starter templates
+
+Playbooks are executable messaging sequences. A playbook has a trigger, an ordered list of steps and a status (`active` to start automatically, `paused` to stop triggers while keeping manual runs available). Tenant-scoped like every other resource; mutations require `agent:/operations`.
+
+```json
+{
+  "id": "uuid",
+  "key": "shopify.fulfilment-updates",
+  "name": "Shopify fulfilment updates",
+  "description": "…",
+  "template_key": "shopify.fulfilment-updates",
+  "vertical": "shopify",
+  "status": "active",
+  "trigger_type": "inbound_message | contact_added | manual",
+  "trigger_config": { "keyword": "optional substring", "channel_id": "optional channel uuid" },
+  "steps": [
+    { "id": "reply", "type": "agent", "agent_id": "uuid", "prompt": "…" },
+    { "id": "shipped", "type": "send_message", "body": "Hi {{contact.name}}…", "approval_required": true },
+    { "id": "wait_delivery", "type": "wait", "seconds": 259200 }
+  ]
+}
+```
+
+**Steps** (1–20 per playbook, `id` must match `^[a-z0-9][a-z0-9._-]{0,39}$`, unique):
+
+- `agent` — runs the referenced active agent (`agent_id`; `agent_key` is resolved at template install) through the runtime in session `playbook-<run id>` with the rendered `prompt` (max 4000 chars). The agent's own tools, permissions and guardrails apply — for example it calls `send_message` and the draft still lands in Approvals unless the agent is allowed to auto-send.
+- `send_message` — queues a message with the rendered `body` (max 4000 chars) for the run's contact. `approval_required` defaults to `true`: the message is parked as `awaiting_approval` with reason `"Playbook step requires human approval"` and the run waits. `false` queues `message.send` immediately, still subject to consent, channel availability and daily caps.
+- `wait` — pauses the run for `seconds` (1–2592000, i.e. up to 30 days) via `next_run_at`.
+
+**Template variables** rendered into `prompt` and `body`: `{{contact.name}}`, `{{contact.first_name}}`, `{{contact.last_name}}`, `{{contact.phone}}`, `{{contact.email}}`, `{{trigger.text}}`, `{{trigger.platform}}`, `{{trigger.type}}`, `{{trigger.message_id}}`, `{{playbook.name}}`.
+
+**Runs** snapshot the playbook's steps and contact at start (`agent_playbook_runs`). Status is `queued`, `running`, `waiting` (delay, pending approval or a queued delivery; `next_run_at` says when the worker re-checks), `succeeded`, `failed` (with `error`) or `cancelled`. A run fails if a `send_message` step's message is rejected, failed or cancelled, or its approval is rejected. `message.send` failures therefore halt the run instead of continuing silently. Triggers: `inbound_message` fires from the Photon webhook only when the contact is `subscribed`, the conversation is not closed and `automation_paused` is false; `contact_added` fires when a subscribed contact is created (manually or by an inbound message); `manual` runs through the run endpoint.
+
+### `GET /api/admin/agent/playbook-templates`
+
+Requires `agent:/operations` or `agent:/policies`. Returns `{"templates": [Template], "setup": SetupStatus}`. Each template has `key`, `name`, `description`, `vertical`, `trigger_type`, `agents`, `steps` (labels) and `installed`. `setup` counts the organization's `providers`, configured `channels`, `contacts`, `agents`, `playbooks` and `active_playbooks` — the onboarding wizard reads it to tick off setup steps. Built-in templates:
+
+| Key | Trigger | Steps | Agent created |
+| --- | --- | --- | --- |
+| `hotel.guest-concierge` | `inbound_message` | agent reply | **Hotel Concierge** (guest concierge; approval-gated `send_message`) |
+| `airbnb.stay-assistant` | `inbound_message` | agent reply | **Stay Assistant** (short-term rental host assistant; approval-gated `send_message`) |
+| `shopify.fulfilment-updates` | `manual` | shipped update (approval) → wait 3 days → delivery follow-up (approval) | — |
+
+### `POST /api/admin/agent/playbook-templates/install`
+
+Requires `agent:/operations`. Body `{ "keys": ["hotel.guest-concierge"] }` — omit or send an empty list to install all templates. Idempotent: playbooks whose key (or template key) already exists are skipped, and existing template agents are reused. New agents are created `active` with autonomy `execute_with_approval`, permissions `ai:memory.read` + `ai:message.send`, skills `memory.recall` + `message.send`, and guardrails (`require_human_approval: true`, `allowed_channels: ["sms"]`, `max_actions_per_day: 20`). Returns `201 {"installed": [Playbook], "playbooks": [Playbook]}`. Audited `playbook.install`.
+
+### `GET /api/admin/agent/playbooks`
+
+Requires `agent:/operations` or `agent:/policies`. Returns `{"playbooks": [Playbook]}`.
+
+### `POST /api/admin/agent/playbooks`
+
+Requires `agent:/operations`. Body: `name` (1–100), optional `key` (normalized from the name when omitted), `description` (≤500), `status` (`paused` default, or `active`), `trigger_type` (`manual` default; `inbound_message`, `contact_added`, `manual`), `trigger_config` (`{keyword?, channel_id?}`), and `steps` (validated as above; agent steps must reference an agent in the organization). Returns `201 {"playbook": Playbook}`; `409` on duplicate key. Audited `playbook.create`.
+
+### `PATCH /api/admin/agent/playbooks/{id}`
+
+Requires `agent:/operations`. Any of `name`, `description`, `status`, `trigger_type`, `trigger_config`, `steps`. Existing runs keep their snapshotted steps. Returns `{"playbook": Playbook}`. Audited `playbook.update`.
+
+### `DELETE /api/admin/agent/playbooks/{id}`
+
+Requires `agent:/operations`. Deletes the playbook; run history is kept (runs keep `playbook_name`). Returns `{"ok": true}`. Audited `playbook.delete`.
+
+### `POST /api/admin/agent/playbooks/{id}/run`
+
+Requires `agent:/operations`. Body `{ "contact_id": "uuid" }` — the contact must exist in the organization (any playbook can be run manually, regardless of its configured trigger). Queues a `manual` run and returns `201 {"run": Run}`. Audited `playbook.run`.
+
+### `GET /api/admin/agent/playbooks/runs?playbook_id=&limit=50`
+
+Requires `agent:/operations` or `agent:/policies`. Returns `{"runs": [Run]}` newest first (limit 1–200). Each run includes `playbook_id`, `playbook_name`, `trigger_type`, `status`, `contact_id`, `contact_name`, `contact_phone`, `conversation_id`, `message_id`, `steps`, `context` (trigger, per-step results such as `trace_id`, `message_id`, `approval_id`, `response`), `current_step`, `step_count`, `next_run_at`, `error`, `started_at`, `finished_at`.
+
+### Worker execution
+
+The embedded worker claims due runs (`status IN (queued, running, waiting)` and `next_run_at IS NULL OR <= NOW()`, `FOR UPDATE SKIP LOCKED`) after processing events and jobs each tick and calls `Advance` in the run's organization context. Sends are re-checked every ~5 s until the linked message is `sent`/`delivered` (advance), or `failed`/`rejected`/`cancelled` (fail the run).
+
 ## Runtime
 
 ### `POST /api/admin/agent/run`

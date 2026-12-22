@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/moorctl/moorctl/internal/messaging"
+	"github.com/moorctl/moorctl/internal/playbook"
 	"github.com/moorctl/moorctl/internal/store"
 )
 
@@ -140,6 +141,13 @@ func (s *Server) handleCreateContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.cpAudit(r, actx.claims, "contact.create", "contact", created.ID, nil, created, "")
+	if created.ConsentStatus == "subscribed" {
+		if n, terr := playbook.TriggerContactAdded(r.Context(), s.st, created.ID); terr != nil {
+			log.Printf("[contacts] playbook trigger failed: %v", terr)
+		} else if n > 0 {
+			log.Printf("[contacts] started %d playbook run(s) for new contact", n)
+		}
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"contact": created})
 }
 
@@ -613,11 +621,25 @@ func (s *Server) ingestInboundPhotonMessage(ctx context.Context, channel *store.
 		log.Printf("[inbound] conversation upsert failed: %v", err)
 		return
 	}
-	if _, err := s.st.InsertMessage(ctx, store.Message{
+	inserted, err := s.st.InsertMessage(ctx, store.Message{
 		ConversationID: conv.ID, ContactID: contact.ID, ChannelConnectionID: channel.ID,
 		Direction: "inbound", Status: "received", Body: body, Platform: platform,
 		ProviderMessageID: strings.TrimSpace(in.messageID), FromHandle: handle, ToHandle: strings.TrimSpace(in.toHandle),
-	}); err != nil {
+	})
+	if err != nil {
 		log.Printf("[inbound] insert message failed: %v", err)
+		return
+	}
+	// Active inbound_message playbooks start automatically unless the contact
+	// opted out or automation is paused on the thread.
+	if contact.ConsentStatus == "subscribed" && !conv.AutomationPaused && conv.Status != "closed" {
+		if n, perr := playbook.TriggerInbound(ctx, s.st, playbook.InboundTrigger{
+			ContactID: contact.ID, ConversationID: conv.ID, MessageID: inserted.ID,
+			Text: in.text, Platform: platform, ChannelConnectionID: channel.ID,
+		}); perr != nil {
+			log.Printf("[inbound] playbook trigger failed: %v", perr)
+		} else if n > 0 {
+			log.Printf("[inbound] started %d playbook run(s)", n)
+		}
 	}
 }

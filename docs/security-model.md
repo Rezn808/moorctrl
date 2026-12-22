@@ -181,6 +181,13 @@ Channel connections (`agent_channel_connections`, currently provider `photon`) h
 - **Manual inbox replies** are human actions and bypass the agent approval gate, but still require Agent Operations, a subscribed contact and an enabled channel; they are audited as `message.send` on the conversation.
 - **Tenant isolation.** Contacts, conversations, messages, approvals and their endpoints are organization-scoped; other organizations' ids behave as 404. Assets locked behind the unguessable webhook token resolve to that channel's organization only.
 
+### Playbooks
+
+- **No bypass of messaging guardrails.** Playbook `send_message` steps and agent steps both go through the same `messaging` service and `send_message` tool as the rest of the console: subscribed active contacts only, allowed channels, daily caps and the approval gate. `send_message` steps default to `approval_required: true`; setting it to `false` only skips the playbook's own gate and still enforces consent, channel allowlist, delivery availability and any limits in the service. Template agents are created with `require_human_approval: true`, autonomy `execute_with_approval`, allowed channels `["sms"]` and a 20 actions/day cap.
+- **Trigger suppression.** Inbound triggers only fire for subscribed contacts in open conversations with automation not paused; `STOP` messages unsubscribe the contact before the playbook check, so opt-outs cannot trigger auto-replies. Pausing a playbook stops automatic triggers immediately (manual runs remain available to operators). Outbound sends require an existing Photon conversation space, so a newly added contact with no conversation fails closed.
+- **Origin and validation.** Mutations and manual runs require `agent:/operations` and are audited (`playbook.*`). Steps are validated server-side (allowlisted types, bounded ids, prompts and bodies, 1–20 steps, waits 1 s–30 days, agent ids must belong to the organization); runs snapshot steps so later edits do not change in-flight executions. `{{contact.*}}` / `{{trigger.*}}` interpolation is literal text substitution — it never evaluates code — and rendered bodies are visible to approvers before sending.
+- **Tenant isolation.** Playbooks, runs and template installs are organization-scoped; the worker claims due runs across organizations and restores each run's organization context before advancing it. Template installs create agents only in the caller's organization. Another organization's playbook, contact or run ids behave as 404.
+
 ## 7. Data protection and input handling
 
 - **Secrets in the database.** The only stored third-party secret is a provider API key, which is always encrypted with AES-256-GCM as described above. Operator passwords are bcrypt-hashed and excluded from JSON serialization. No OAuth tokens, cloud credentials or message-provider secrets are stored by moorCtlr.
@@ -207,6 +214,7 @@ Every control-plane mutation writes an `agent_admin_audit` row with the actor (u
 - `contact.create`, `contact.update`, `contact.delete`
 - `conversation.update`, `message.send` (manual inbox reply)
 - `approval.approve`, `approval.reject`
+- `playbook.install`, `playbook.create`, `playbook.update`, `playbook.delete`, `playbook.run`
 
 Read-only decisions (the simulator) and agent runs are intentionally not audit rows; runs are recorded as traces and run events. Audit writes happen after the transaction commits. Listing jobs/events/configuration requires any tab and is not audited; retrying jobs, replaying events and queueing probes require Agent Operations and are audited.
 
@@ -232,8 +240,8 @@ Read-only decisions (the simulator) and agent runs are intentionally not audit r
 
 ## 11. Explicit non-goals and limitations
 
-- moorCtlr executes outbound messages (SMS/iMessage through Photon `send_message`) with consent, channel allowlists, daily caps and human approval enforced server-side. It does not publish content or run arbitrary external workflows — `content.publish` and `workflow.execute` remain governance definitions for your own executor with its own approval gate. Delivery receipts from Photon (`delivered`/`failed` callbacks) and automatic conversation automation (auto-replies, playbooks) are not implemented yet: replies are manual or approved drafts, and outbound messages require an existing Photon conversation space. No quiet-hours enforcement yet — use approval mode and consent for compliance.
-- The built-in runtime is single-tenant by design: one deployment, one PostgreSQL database, agents share the process's network identity. It is not a sandbox for untrusted code.
+- moorCtlr executes outbound messages (SMS/iMessage through Photon `send_message`) with consent, channel allowlists, daily caps and human approval enforced server-side, and runs playbooks that combine agent replies, approval-gated sends and delays. It does not publish content or run arbitrary external workflows — `content.publish` and `workflow.execute` remain governance definitions for your own executor with its own approval gate. Delivery receipts from Photon (`delivered`/`failed` callbacks), quiet hours and SMS-level opt-out compliance beyond STOP/START keywords are not implemented yet; outbound messages require an existing Photon conversation space. Operators are responsible for consent records and local messaging regulations.
+- The built-in runtime shares one process's network identity across organizations: tenant isolation is enforced in the store, API and worker contexts, not by sandboxing each agent. It is not a sandbox for untrusted code.
 - Traces store prompts, tool arguments, tool results and responses so operators can debug runs. Treat the database as sensitive; redaction covers common secret key names but cannot detect secrets pasted into prompt text.
 - Provider connection base URLs can point at any host reachable from the server. This is intentional (self-hosted vLLM/Ollama, internal gateways) and is why mutations and model discovery require the Agent Operations tab.
 - The login limiter is per-process and in-memory.

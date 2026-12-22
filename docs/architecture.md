@@ -60,6 +60,8 @@ Data flows in one direction: the admin console talks JSON over HTTP to the Go se
 | `agent_conversations` | One thread per contact + channel/platform: Photon `external_space_id` and `provider_sender_id`, status (`open`, `paused`, `closed`), `automation_paused`, last message/inbound timestamps. Reused across messages for the same contact + channel. |
 | `agent_messages` | Inbound and outbound messages: direction, status (`received`, `queued`, `awaiting_approval`, `sending`, `sent`, `delivered`, `failed`, `rejected`, `cancelled`), body, platform, provider message id, from/to handles, agent, trace, approval, error, sent/delivered timestamps. |
 | `agent_message_approvals` | Approval queue for agent-drafted outbound messages: contact, conversation, agent, trace, recipient, platform, editable body, status (`pending`, `approved`, `rejected`, `sent`, `failed`, `cancelled`), reason, linked message, decision actor/time. |
+| `agent_playbooks` | Playbook definitions per organization: key, name, description, template key, vertical, status (`active`, `paused`), trigger type (`inbound_message`, `contact_added`, `manual`) + JSON config (keyword, channel id), JSON steps (`agent`, `send_message`, `wait`). |
+| `agent_playbook_runs` | Durable playbook executions: playbook id/name snapshot, trigger, contact, conversation, linked message, JSON steps snapshot, JSON context (trigger + per-step results), `current_step`, status (`queued`, `running`, `waiting`, `succeeded`, `failed`, `cancelled`), `next_run_at`, `error`, started/finished timestamps. |
 | `agent_meta` | Internal bookkeeping (local fallback encryption key in ephemeral development mode, per-org demo seed markers). |
 
 Migrations live in `server/internal/store/migrations/` and are applied in filename order inside individual transactions. Applied versions are recorded in `schema_migrations`.
@@ -144,6 +146,18 @@ The built-in runtime executes safe, read-only or memory tools plus `send_message
 4. **Delivery** — the worker's `message.send` job loads the message, conversation and channel, decrypts the Photon project API key, calls `POST {MOORCTL_PHOTON_API_BASE_URL}/v1/projects/{project_id}/messages` with `Authorization: Bearer <key>`, `Idempotency-Key: <message id>` and `{spaceId, senderId, content:{type:"text",format:"plain",text}}`, then records `sent` + provider message id (and marks the linked approval `sent`). Failures mark the message `failed` and retry with the job's bounded backoff. Outbound messages need a Photon conversation space (the contact must have messaged in first, or replied in an existing thread).
 5. **Manual replies** — the Conversations inbox lets an operator reply in a thread; manual replies queue immediately (no agent approval gate) but still respect opt-out and channel availability.
 
+## Playbooks
+
+Playbooks (`server/internal/playbook`, `admin/components/pages/PlaybooksPage.tsx`) turn the messaging pipeline into executable sequences:
+
+1. **Templates.** `Templates()` defines **Hotel guest concierge** (`hotel.guest-concierge`), **Airbnb stay assistant** (`airbnb.stay-assistant`) and **Shopify fulfilment updates** (`shopify.fulfilment-updates`). `InstallTemplates` creates the template's agents (active, `execute_with_approval`, `ai:memory.read` + `ai:message.send`) and playbook idempotently in the organization.
+2. **Triggers.** `TriggerInbound` starts active `inbound_message` playbooks (honouring optional keyword/channel filters) from the Photon webhook handler when the contact is subscribed and the conversation is open with automation not paused. `TriggerContactAdded` starts `contact_added` playbooks for new subscribed contacts. `StartManual` queues a run for a chosen contact.
+3. **Runs.** A run snapshots the steps and contact. The embedded worker claims due runs (`ClaimDuePlaybookRuns`, `FOR UPDATE SKIP LOCKED`) after events and jobs and calls `Engine.Advance` in the run's organization context:
+   - `wait` increments the step and sets `next_run_at = now + seconds`;
+   - `agent` renders the prompt template and calls `Runner.Run` (`SessionID = playbook-<run id>`) so the agent's tools, approval gate and guardrails apply; the trace id is recorded in the run context;
+   - `send_message` calls `messaging.QueuePlaybookMessage` (consent, channel, daily cap, approval gate; `approval_required` defaults to true), then parks the run in `waiting` and re-checks the linked message every ~5 s. `sent`/`delivered` advances; `failed`/`rejected`/`cancelled` fails the run.
+4. **Completion.** After the last step the run becomes `succeeded`. Missing contacts/agents, invalid steps or failed deliveries fail closed with a bounded `error`.
+
 ## Background worker: events → jobs → provider health
 
 moorCtlr keeps its queues in PostgreSQL and processes them in-process — no broker, cron or sidecar.
@@ -180,10 +194,10 @@ The Next.js 15 App Router app is a multi-page console. A persistent root layout 
 | --- | --- |
 | **Command** | Command Centre (`/`), Agent Operations (`/operations`), Execution Traces (`/traces`), Jobs & Events (`/jobs`) |
 | **Intelligence** | Memory Explorer (`/memory`), Tool Registry (`/tools`) |
-| **Orchestration** | AI Agents (`/operations?tab=agents`), Skills Registry (`?tab=skills`), AI Teams (`?tab=teams`), Workflows & Sequences (`?tab=workflows`) |
+| **Orchestration** | AI Agents (`/operations?tab=agents`), Skills Registry (`?tab=skills`), AI Teams (`?tab=teams`), Workflows & Sequences (`?tab=workflows`), Playbooks (`/playbooks`) |
 | **Execution** | Run Console (`/run`), Model Providers (`/providers`) |
 | **Governance & Insights** | Policies & Permissions (`/policies`), Analytics & Outcomes (`/analytics`), Audit & Debug (`/audit`), Configuration (`/config`) |
-| **Guides** | Framework Guide (`/guide`), How to Use (`/how-to-use`) |
+| **Guides** | Get started (`/onboarding`), Framework Guide (`/guide`), How to Use (`/how-to-use`) |
 
 Accounts can belong to several organizations; the sidebar header shows the current organization as a switcher (`+ New organization…` creates and switches to a fresh org). The sign-in form has a **Create an organization** mode that signs up a new account + organization in one step. Existing single-tenant installs land in the `Default` organization after migration.
 
@@ -200,6 +214,8 @@ Sidebar items are filtered by the operator's console tabs (for example, Jobs & E
 - **Run Console** — invoke an active agent with a chosen provider connection, model, optional team context and session; recent runs list with trace links.
 - **Model Providers** — connection manager with presets (OpenAI, Anthropic, Gemini, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Ollama, vLLM, LM Studio, llama.cpp, custom), base URL, write-only API key, model discovery, manual model chips, default model, default connection, health status with **Probe**, and environment fallback status. The Command Centre connect dialog adds three quick paths: **Sign in with OpenRouter** (OAuth PKCE — browser generates a verifier/S256 challenge, OpenRouter redirects back to `/oauth/openrouter` with a code, the server exchanges it at `MOORCTL_OPENROUTER_AUTH_URL`, encrypts the returned key, fetches models and prefers `openrouter/auto` as default); **local detection** (`GET /api/admin/agent/providers/local` probes fixed loopback targets for Ollama `:11434`, LM Studio `:1234`, vLLM `:8000` and llama.cpp `:8081`, offering one-click connect or prefill); and **auto-discovery on create** (`auto_discover: true` fetches the provider's model list and picks the first model when no models were supplied).
 - **Policies & Permissions**, **Analytics & Outcomes**, **Audit & Debug**, **Configuration** — simulator + catalog + operators; trace health, model usage, tool reliability, sessions and stage topology; runtime debug info + audit trail; read-only non-secret configuration (fallback, encryption key source, worker settings, limits).
+- **Playbooks** — installable starter templates (Hotel, Airbnb, Shopify), installed playbooks with step outlines, trigger badges, activate/pause, delete, **Run now** for a subscribed contact, and a live-polling recent-runs table showing status, step progress, next check/finish time and errors (links to Approvals and Conversations).
+- **Get started** — onboarding wizard: auto-ticking checklist (starter templates installed, model connected, SMS / iMessage channel configured, contacts added), template picker that installs selected/all templates, per-step guidance with deep links to the Command Centre dialogs, and a live setup-status panel. New organizations land here after signup.
 - **Framework Guide** and **How to Use** — a reference for the authorization model, provider protocols, lifecycle, signals → sequences → execution, plus a step-by-step walkthrough with links.
 
 The console is a pure client of the JSON API; it never receives database credentials or model-provider keys.

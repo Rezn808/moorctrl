@@ -82,6 +82,7 @@ func main() {
 		w := worker.New(st, secrets,
 			time.Duration(cfg.ProviderProbeIntervalSeconds)*time.Second, 20*time.Second)
 		w.PhotonAPIBaseURL = cfg.PhotonAPIBaseURL
+		w.Runner = runner
 		go w.Run(ctx, time.Duration(cfg.WorkerIntervalSeconds)*time.Second)
 	}
 

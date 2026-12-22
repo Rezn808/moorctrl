@@ -16,6 +16,7 @@ import (
 
 	"github.com/moorctl/moorctl/internal/agent"
 	"github.com/moorctl/moorctl/internal/messaging"
+	"github.com/moorctl/moorctl/internal/playbook"
 	"github.com/moorctl/moorctl/internal/secret"
 	"github.com/moorctl/moorctl/internal/store"
 )
@@ -31,6 +32,9 @@ type Worker struct {
 	// PhotonAPIBaseURL is the outbound messaging API base used by message.send
 	// jobs (defaults to https://api.photon.codes).
 	PhotonAPIBaseURL string
+	// Runner executes the agent steps of playbook runs. When nil, agent steps
+	// fail with a clear error while send_message and wait steps still work.
+	Runner *agent.Runner
 }
 
 // New builds a worker. probeInterval controls how often providers are
@@ -168,6 +172,27 @@ func (w *Worker) ProcessOnce(ctx context.Context) (eventsProcessed, jobsProcesse
 		for _, job := range jobs {
 			w.processJob(withEntityOrg(ctx, job.OrgID), job)
 			jobsProcessed++
+		}
+	}
+	// Advance due playbook runs (send_message, wait and agent steps).
+	engine := playbook.New(w.st, w.Runner)
+	for i := 0; i < 10; i++ {
+		runs, err := w.st.ClaimDuePlaybookRuns(ctx, w.BatchSize)
+		if err != nil {
+			log.Printf("[worker] claim playbook runs failed: %v", err)
+			break
+		}
+		if len(runs) == 0 {
+			break
+		}
+		for _, run := range runs {
+			id, perr := uuid.Parse(run.ID)
+			if perr != nil {
+				continue
+			}
+			if aerr := engine.Advance(withEntityOrg(ctx, run.OrgID), id); aerr != nil {
+				log.Printf("[worker] playbook run %s advance failed: %v", run.ID, aerr)
+			}
 		}
 	}
 	return eventsProcessed, jobsProcessed

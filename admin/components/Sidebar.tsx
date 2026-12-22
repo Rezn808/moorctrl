@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   Activity, Anchor, BarChart3, BookOpen, Bot, Brain, ClipboardCheck, Cloud, Contact as ContactIcon, Cpu, Database, GitBranch,
-  GraduationCap, LayoutDashboard, LogOut, MessageSquare, Play, ScrollText, Settings, ShieldCheck, Users, Wrench,
+  GraduationCap, LayoutDashboard, LogOut, MessageSquare, Play, Rocket, ScrollText, Settings, ShieldCheck, Users, Wrench, Zap,
 } from "lucide-react";
 import { useState } from "react";
 import { useConsole } from "@/contexts/ConsoleContext";
@@ -63,6 +63,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/operations?tab=skills", label: "Skills Registry", icon: Wrench, tab: "skills", visible: canControlPlane },
       { href: "/operations?tab=teams", label: "AI Teams", icon: Users, tab: "teams", visible: canControlPlane },
       { href: "/operations?tab=workflows", label: "Workflows & Sequences", icon: GitBranch, tab: "workflows", visible: canControlPlane },
+      { href: "/playbooks", label: "Playbooks", icon: Zap, visible: canControlPlane },
     ],
   },
   {
@@ -84,6 +85,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "Guides",
     items: [
+      { href: "/onboarding", label: "Get started", icon: Rocket, visible: anyTab },
       { href: "/guide", label: "Framework Guide", icon: BookOpen, visible: anyTab },
       { href: "/how-to-use", label: "How to Use", icon: GraduationCap, visible: anyTab },
     ],

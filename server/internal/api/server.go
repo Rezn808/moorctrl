@@ -142,6 +142,22 @@ func (s *Server) Router() http.Handler {
 	api.HandleFunc("/admin/agent/approvals/{id}/approve", s.requireMutate(s.handleApproveMessage)).Methods(http.MethodPost)
 	api.HandleFunc("/admin/agent/approvals/{id}/reject", s.requireMutate(s.handleRejectMessage)).Methods(http.MethodPost)
 
+	// Playbooks: executable messaging sequences and starter templates.
+	api.HandleFunc("/admin/agent/playbook-templates",
+		s.requireTabs(s.handleListPlaybookTemplates, access.TabOperations, access.TabPolicies)).
+		Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/playbook-templates/install", s.requireMutate(s.handleInstallPlaybookTemplates)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/playbooks",
+		s.requireTabs(s.handleListPlaybooks, access.TabOperations, access.TabPolicies)).
+		Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/playbooks", s.requireMutate(s.handleCreatePlaybook)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/playbooks/runs",
+		s.requireTabs(s.handleListPlaybookRuns, access.TabOperations, access.TabPolicies)).
+		Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/playbooks/{id}", s.requireMutate(s.handleUpdatePlaybook)).Methods(http.MethodPatch)
+	api.HandleFunc("/admin/agent/playbooks/{id}", s.requireMutate(s.handleDeletePlaybook)).Methods(http.MethodDelete)
+	api.HandleFunc("/admin/agent/playbooks/{id}/run", s.requireMutate(s.handleRunPlaybook)).Methods(http.MethodPost)
+
 	// Background jobs, domain events and runtime configuration (read-only,
 	// non-secret). Mutations require Agent Operations; reads accept any tab.
 	api.HandleFunc("/admin/agent/jobs",

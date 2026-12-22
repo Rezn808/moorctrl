@@ -318,3 +318,119 @@ func (s *Service) QueueManualMessage(ctx context.Context, conv *store.Conversati
 	log.Printf("[messaging] manual message %s queued in conversation %s", message.ID, conv.ID)
 	return message, nil
 }
+
+// PlaybookMessageInput describes a message sent by a playbook step.
+type PlaybookMessageInput struct {
+	ContactID        string
+	ConversationID   string
+	Body             string
+	ApprovalRequired bool
+	RunID            string
+}
+
+// QueuePlaybookMessage sends a playbook-authored message to a contact. When
+// ApprovalRequired is true the message waits in the approval queue; otherwise
+// it is queued for immediate delivery. Consent, opt-out and channel rules are
+// still enforced.
+func (s *Service) QueuePlaybookMessage(ctx context.Context, in PlaybookMessageInput) (*store.Message, string, error) {
+	if _, err := store.OrgIDFrom(ctx); err != nil {
+		return nil, "", errors.New("no organization context")
+	}
+	body := strings.TrimSpace(in.Body)
+	if body == "" {
+		return nil, "", errors.New("message body is required")
+	}
+	if len(body) > 4000 {
+		return nil, "", errors.New("message body is too long (max 4000 characters)")
+	}
+	contactUUID, err := uuid.Parse(strings.TrimSpace(in.ContactID))
+	if err != nil {
+		return nil, "", errors.New("a contact is required to send a playbook message")
+	}
+	contact, err := s.st.GetContact(ctx, contactUUID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, "", errors.New("contact not found")
+		}
+		return nil, "", err
+	}
+	if contact.ConsentStatus == "unsubscribed" {
+		return nil, "", fmt.Errorf("contact %s has opted out (unsubscribed) and cannot be messaged", contact.Phone)
+	}
+	if contact.ConsentStatus != "subscribed" {
+		return nil, "", fmt.Errorf("contact %s has consent status %q; only subscribed contacts can be messaged", contact.Phone, contact.ConsentStatus)
+	}
+	channels, err := s.st.ListChannelConnections(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	fallback := defaultConfiguredChannel(channels)
+	var conv *store.Conversation
+	if id, perr := uuid.Parse(strings.TrimSpace(in.ConversationID)); perr == nil {
+		if c, cerr := s.st.GetConversation(ctx, id); cerr == nil {
+			conv = c
+		}
+	}
+	if conv == nil {
+		if latest, lerr := s.st.LatestConversationForContact(ctx, contactUUID); lerr == nil {
+			conv = latest
+		}
+	}
+	var channel *store.ChannelConnection
+	platform := ""
+	if conv != nil {
+		platform = conv.Platform
+		if conv.ChannelConnectionID != "" {
+			for i := range channels {
+				if channels[i].ID == conv.ChannelConnectionID && channels[i].Status == "configured" {
+					channel = &channels[i]
+					break
+				}
+			}
+		}
+	}
+	if channel == nil {
+		if fallback == nil {
+			return nil, "", errors.New("no messaging channel is configured — connect SMS / iMessage on the Command Centre first")
+		}
+		channel = fallback
+		if platform == "" || !channelSupports(channel, platform) {
+			platform = preferredPlatform(channel)
+		}
+	}
+	channelUUID, _ := uuid.Parse(channel.ID)
+	conv, err = s.st.FindOrCreateConversation(ctx, store.ConversationUpsert{
+		ContactID: contactUUID, ChannelConnectionID: &channelUUID, Platform: platform,
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	status := "queued"
+	if in.ApprovalRequired {
+		status = "awaiting_approval"
+	}
+	message, err := s.st.InsertMessage(ctx, store.Message{
+		ConversationID: conv.ID, ContactID: contact.ID, ChannelConnectionID: channel.ID,
+		Direction: "outbound", Status: status, Body: body, Platform: platform,
+		FromHandle: channel.DefaultSenderID, ToHandle: contact.Phone,
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if in.ApprovalRequired {
+		approval, aerr := s.st.CreateApproval(ctx, store.MessageApproval{
+			ConversationID: conv.ID, ContactID: contact.ID, ChannelConnectionID: channel.ID,
+			ToHandle: contact.Phone, Platform: platform, Body: body,
+			Reason: "Playbook step requires human approval", MessageID: message.ID,
+		})
+		if aerr != nil {
+			return nil, "", aerr
+		}
+		return message, approval.ID, nil
+	}
+	if _, jerr := s.st.EnqueueJob(ctx, store.JobKindMessageSend, map[string]any{"message_id": message.ID}, 5); jerr != nil {
+		_ = s.st.MarkMessageFailed(ctx, uuid.MustParse(message.ID), "could not queue message: "+jerr.Error())
+		return nil, "", jerr
+	}
+	return message, "", nil
+}
