@@ -13,6 +13,7 @@ import (
 //	recall_memory, search_memory ai:memory.read
 //	store_memory                 ai:memory.write
 //	search_web, fetch_url        ai:research.web
+//	send_message                 ai:message.send
 func DefaultRegistry() *Registry {
 	r := NewRegistry()
 
@@ -60,6 +61,25 @@ func DefaultRegistry() *Registry {
 			}
 			return formatNumber(value), nil
 		},
+	})
+
+	r.Register(Tool{
+		Name: "send_message",
+		Description: "Send an SMS or iMessage to a contact in the organization's contact list. " +
+			"Provide the recipient's phone number (E.164) or contact id in `to` and the message text in `body`. " +
+			"Consent, allowed channels, the daily action cap and human approval are enforced by the server; " +
+			"the result tells you whether the message was queued or is awaiting human approval.",
+		RequiredPermissions: []string{"ai:message.send"},
+		Stage:               "execution",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"to":   map[string]any{"type": "string", "description": "Recipient phone number (for example +15551234567) or contact id."},
+				"body": map[string]any{"type": "string", "description": "Message text to send."},
+			},
+			"required": []string{"to", "body"},
+		},
+		Handler: sendMessage,
 	})
 
 	r.Register(Tool{

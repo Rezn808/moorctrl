@@ -63,6 +63,10 @@ type Config struct {
 	// https://api.example.com/api) used to build webhook URLs. When empty the
 	// request host and scheme are used.
 	PublicAPIURL string
+
+	// PhotonAPIBaseURL is the Photon outbound messaging API base used by the
+	// message.send worker job (overridable for tests or a compatible gateway).
+	PhotonAPIBaseURL string
 }
 
 // Load reads configuration from environment variables prefixed with MOORCTL_.
@@ -92,6 +96,8 @@ func Load() (*Config, error) {
 		OpenRouterAPIBaseURL: strings.TrimRight(env("MOORCTL_OPENROUTER_API_BASE_URL", "https://openrouter.ai/api/v1"), "/"),
 
 		PublicAPIURL: strings.TrimRight(env("MOORCTL_PUBLIC_API_URL", ""), "/"),
+
+		PhotonAPIBaseURL: strings.TrimRight(env("MOORCTL_PHOTON_API_BASE_URL", "https://api.photon.codes"), "/"),
 	}
 	if cfg.TokenTTL <= 0 {
 		cfg.TokenTTL = 12 * time.Hour

@@ -56,6 +56,10 @@ Data flows in one direction: the admin console talks JSON over HTTP to the Go se
 | `agent_jobs` | Durable background jobs: kind (`provider.probe`), status (`queued`, `running`, `succeeded`, `failed`, `dead`), payload, result, error, attempts, next run time. |
 | `agent_events` | Durable domain events: topic (`provider.created`, `provider.updated`, `provider.deleted`, `agent.run.completed`, `agent.run.failed`), status (`pending`, `processing`, `processed`, `failed`, `dead`), payload, attempts, availability time. |
 | `agent_channel_connections` | Messaging channels (Photon): project id, encrypted API key + masked hint, encrypted webhook signing secret + hint, unguessable webhook token, capabilities, default flag, last webhook time. |
+| `agent_contacts` | Messaging recipients per organization: name, normalized phone (unique per org), email, tags, notes, consent status (`subscribed`, `pending`, `unsubscribed`), consent source/time, timezone. |
+| `agent_conversations` | One thread per contact + channel/platform: Photon `external_space_id` and `provider_sender_id`, status (`open`, `paused`, `closed`), `automation_paused`, last message/inbound timestamps. Reused across messages for the same contact + channel. |
+| `agent_messages` | Inbound and outbound messages: direction, status (`received`, `queued`, `awaiting_approval`, `sending`, `sent`, `delivered`, `failed`, `rejected`, `cancelled`), body, platform, provider message id, from/to handles, agent, trace, approval, error, sent/delivered timestamps. |
+| `agent_message_approvals` | Approval queue for agent-drafted outbound messages: contact, conversation, agent, trace, recipient, platform, editable body, status (`pending`, `approved`, `rejected`, `sent`, `failed`, `cancelled`), reason, linked message, decision actor/time. |
 | `agent_meta` | Internal bookkeeping (local fallback encryption key in ephemeral development mode, per-org demo seed markers). |
 
 Migrations live in `server/internal/store/migrations/` and are applied in filename order inside individual transactions. Applied versions are recorded in `schema_migrations`.
@@ -130,7 +134,15 @@ The telemetry view never infers work that was not recorded. It maps recorded spa
 | `learning` | 11 Learn |
 | `ingest`, `identity`, `classification`, `matching`, `policy`/`decision`, `draft`, `validate`/`review`, `approve`, `execution`/`action` | reserved for your own executors |
 
-The built-in runtime only executes safe, read-only or memory tools. Skills with external side effects (`message.send`, `content.publish`, `workflow.execute`) are governance definitions: moorCtlr stores, evaluates and simulates them, but it does not send messages or publish content itself. Connect your own executor and emit spans with the reserved stage names to show those steps in the workflow view.
+The built-in runtime executes safe, read-only or memory tools plus `send_message` (stage `execution` → 10 Execute). `send_message` is the only real outbound executor: it sends SMS/iMessage through a connected Photon channel after enforcing consent, allowed channels, the daily cap and human approval. `content.publish` and `workflow.execute` remain governance definitions — connect your own executor and emit spans with the reserved stage names to show those steps in the workflow view.
+
+## Messaging pipeline (SMS / iMessage)
+
+1. **Inbound** — `POST /api/webhooks/photon/{token}` verifies the Standard Webhooks signature (when a signing secret is saved), records a `channel.message.received` domain event, then upserts the contact (unknown senders become `subscribed` contacts), applies `STOP`/`START` opt-out keywords, finds or creates the conversation (storing Photon `space.id` and `receivedBy.id` as the provider sender) and inserts the inbound message.
+2. **Agent intent** — the runtime's `send_message` tool calls the messaging service with the run's effective policy (autonomy, `require_human_approval`, allowed channels, daily cap). The service resolves the recipient contact (phone or id), refuses inactive / non-subscribed contacts, picks the latest conversation's platform/channel or the default configured channel, checks the channel allowlist (`sms` covers SMS + iMessage, `chat` covers WhatsApp/Telegram) and counts the agent's outbound messages in the last 24 hours against `max_actions_per_day`. It then creates (or reuses) the conversation and inserts a draft message.
+3. **Approval gate** — when the agent's combined guardrails require human approval or its autonomy is not `execute_auto`, the message is stored as `awaiting_approval` and an approval row is created. Otherwise a `message.send` job is queued immediately. Operators can edit the body on approval; rejecting marks the message and approval `rejected` and never queues a job.
+4. **Delivery** — the worker's `message.send` job loads the message, conversation and channel, decrypts the Photon project API key, calls `POST {MOORCTL_PHOTON_API_BASE_URL}/v1/projects/{project_id}/messages` with `Authorization: Bearer <key>`, `Idempotency-Key: <message id>` and `{spaceId, senderId, content:{type:"text",format:"plain",text}}`, then records `sent` + provider message id (and marks the linked approval `sent`). Failures mark the message `failed` and retry with the job's bounded backoff. Outbound messages need a Photon conversation space (the contact must have messaged in first, or replied in an existing thread).
+5. **Manual replies** — the Conversations inbox lets an operator reply in a thread; manual replies queue immediately (no agent approval gate) but still respect opt-out and channel availability.
 
 ## Background worker: events → jobs → provider health
 
@@ -174,6 +186,8 @@ The Next.js 15 App Router app is a multi-page console. A persistent root layout 
 | **Guides** | Framework Guide (`/guide`), How to Use (`/how-to-use`) |
 
 Accounts can belong to several organizations; the sidebar header shows the current organization as a switcher (`+ New organization…` creates and switches to a fresh org). The sign-in form has a **Create an organization** mode that signs up a new account + organization in one step. Existing single-tenant installs land in the `Default` organization after migration.
+
+A **Messaging** sidebar group adds **Contacts** (`/contacts`), **Conversations** (`/inbox`) and **Approvals** (`/approvals`). The Command Centre shows the channel card, a pending-approvals counter in Operational state, and the shared inbox/approval queue is polled while open.
 
 Sidebar items are filtered by the operator's console tabs (for example, Jobs & Events and Execution Traces need Agent Operations or Runs & Telemetry; Configuration accepts any tab). What each page shows:
 

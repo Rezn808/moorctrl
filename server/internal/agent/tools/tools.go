@@ -56,6 +56,14 @@ type ToolContext struct {
 	AgentID uuid.UUID
 	RunID   string
 	Memory  MemoryStore
+	// Messaging enables send_message; the remaining fields carry the run's
+	// effective agent policy so the messaging service can enforce guardrails.
+	Messaging        Messaging
+	AgentName        string
+	Autonomy         string
+	RequireApproval  bool
+	AllowedChannels  []string
+	MaxActionsPerDay int
 }
 
 func (tc *ToolContext) context() context.Context {

@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/moorctl/moorctl/internal/agent"
+	"github.com/moorctl/moorctl/internal/messaging"
 	"github.com/moorctl/moorctl/internal/secret"
 	"github.com/moorctl/moorctl/internal/store"
 )
@@ -27,6 +28,9 @@ type Worker struct {
 	Backoff       time.Duration
 	ProbeTimeout  time.Duration
 	BatchSize     int
+	// PhotonAPIBaseURL is the outbound messaging API base used by message.send
+	// jobs (defaults to https://api.photon.codes).
+	PhotonAPIBaseURL string
 }
 
 // New builds a worker. probeInterval controls how often providers are
@@ -40,7 +44,7 @@ func New(st *store.Store, secrets *secret.Box, probeInterval, backoff time.Durat
 	}
 	return &Worker{
 		st: st, secrets: secrets, ProbeInterval: probeInterval, Backoff: backoff,
-		ProbeTimeout: 15 * time.Second, BatchSize: 10,
+		ProbeTimeout: 15 * time.Second, BatchSize: 10, PhotonAPIBaseURL: "https://api.photon.codes",
 	}
 }
 
@@ -260,6 +264,18 @@ func (w *Worker) executeJob(ctx context.Context, job store.Job) (map[string]any,
 			return nil, fmt.Errorf("invalid provider_id in payload")
 		}
 		return w.probeProvider(ctx, id)
+	case store.JobKindMessageSend:
+		var p struct {
+			MessageID string `json:"message_id"`
+		}
+		if err := json.Unmarshal(job.Payload, &p); err != nil {
+			return nil, fmt.Errorf("invalid message.send payload")
+		}
+		id, err := uuid.Parse(strings.TrimSpace(p.MessageID))
+		if err != nil {
+			return nil, fmt.Errorf("invalid message_id in payload")
+		}
+		return messaging.SendQueuedMessage(ctx, w.st, w.secrets, w.PhotonAPIBaseURL, id)
 	default:
 		return nil, fmt.Errorf("unknown job kind: %s", job.Kind)
 	}

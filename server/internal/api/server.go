@@ -121,6 +121,27 @@ func (s *Server) Router() http.Handler {
 	api.HandleFunc("/admin/agent/channels/{id}", s.requireMutate(s.handleUpdateChannel)).Methods(http.MethodPatch)
 	api.HandleFunc("/admin/agent/channels/{id}", s.requireMutate(s.handleDeleteChannel)).Methods(http.MethodDelete)
 
+	// Contacts, conversations (inbox) and the outbound message approval queue.
+	api.HandleFunc("/admin/agent/contacts",
+		s.requireTabs(s.handleListContacts, access.TabOperations, access.TabPolicies, access.TabRuns, access.TabAudit)).
+		Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/contacts", s.requireMutate(s.handleCreateContact)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/contacts/{id}", s.requireMutate(s.handleUpdateContact)).Methods(http.MethodPatch)
+	api.HandleFunc("/admin/agent/contacts/{id}", s.requireMutate(s.handleDeleteContact)).Methods(http.MethodDelete)
+	api.HandleFunc("/admin/agent/conversations",
+		s.requireTabs(s.handleListConversations, access.TabOperations, access.TabRuns)).
+		Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/conversations/{id}",
+		s.requireTabs(s.handleGetConversation, access.TabOperations, access.TabRuns)).
+		Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/conversations/{id}", s.requireMutate(s.handleUpdateConversation)).Methods(http.MethodPatch)
+	api.HandleFunc("/admin/agent/conversations/{id}/messages", s.requireMutate(s.handleSendConversationMessage)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/approvals",
+		s.requireTabs(s.handleListApprovals, access.TabOperations, access.TabRuns)).
+		Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/approvals/{id}/approve", s.requireMutate(s.handleApproveMessage)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/approvals/{id}/reject", s.requireMutate(s.handleRejectMessage)).Methods(http.MethodPost)
+
 	// Background jobs, domain events and runtime configuration (read-only,
 	// non-secret). Mutations require Agent Operations; reads accept any tab.
 	api.HandleFunc("/admin/agent/jobs",

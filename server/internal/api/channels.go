@@ -612,5 +612,12 @@ func (s *Server) handlePhotonWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.st.TouchChannelEvent(orgCtx, channelID, "")
+	if isMessage {
+		s.ingestInboundPhotonMessage(orgCtx, channel, channelID, photonInbound{
+			platform: msg.Platform, messageID: msg.ID, text: text,
+			fromHandle: msg.SentBy.Handle, toHandle: msg.ReceivedBy.Handle,
+			senderKind: msg.SentBy.Kind, senderID: msg.ReceivedBy.ID, spaceID: msg.Space.ID,
+		})
+	}
 	writeOK(w, map[string]any{"ok": true})
 }

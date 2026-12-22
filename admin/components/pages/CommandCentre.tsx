@@ -73,6 +73,7 @@ export function CommandCentre() {
   const [eventCounts, setEventCounts] = useState<EventCounts | null>(null);
   const [providers, setProviders] = useState<ProviderConnection[]>([]);
   const [channels, setChannels] = useState<ChannelConnection[]>([]);
+  const [pendingApprovals, setPendingApprovals] = useState(0);
   const [cfg, setCfg] = useState<RuntimeConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -85,13 +86,14 @@ export function CommandCentre() {
   const load = useCallback(async (spin = false) => {
     if (spin) setRefreshing(true);
     try {
-      const [opsRes, trRes, jobsRes, evRes, provRes, chanRes, cfgRes] = await Promise.all([
+      const [opsRes, trRes, jobsRes, evRes, provRes, chanRes, apprRes, cfgRes] = await Promise.all([
         adminAPI.getAgentOperations(24),
         adminAPI.listAgentTraces({ limit: 6 }),
         adminAPI.listJobs({ limit: 6 }),
         adminAPI.listEvents({ limit: 6 }),
         adminAPI.listProviders(),
         adminAPI.listChannels(),
+        adminAPI.listApprovals("pending", 100),
         adminAPI.getConfig(),
       ]);
       setOps(opsRes.data);
@@ -102,6 +104,7 @@ export function CommandCentre() {
       setEventCounts(evRes.data.counts);
       setProviders(provRes.data.providers || []);
       setChannels(chanRes.data.channels || []);
+      setPendingApprovals((apprRes.data.approvals || []).length);
       setCfg(cfgRes.data);
       setError("");
     } catch (e: unknown) {
@@ -124,6 +127,7 @@ export function CommandCentre() {
     const id = setInterval(() => {
       adminAPI.listProviders().then(r => setProviders(r.data.providers || [])).catch(() => undefined);
       adminAPI.listChannels().then(r => setChannels(r.data.channels || [])).catch(() => undefined);
+      adminAPI.listApprovals("pending", 100).then(r => setPendingApprovals((r.data.approvals || []).length)).catch(() => undefined);
     }, 8000);
     return () => clearInterval(id);
   }, []);
@@ -414,6 +418,7 @@ export function CommandCentre() {
               <Stat label="Pending events" value={pendingEvents} tone={pendingEvents > 0 ? "#fbbf24" : undefined} />
               <Stat label="Dead events" value={deadEvents} tone={deadEvents > 0 ? "#f87171" : undefined} />
               <Stat label="Unhealthy providers" value={unhealthyProviders} tone={unhealthyProviders > 0 ? "#f87171" : undefined} />
+              <Stat label="Pending approvals" value={pendingApprovals} tone={pendingApprovals > 0 ? "#fbbf24" : undefined} />
               <Stat label="Audit · 24h" value={ops?.audit_24h ?? 0} />
             </div>
           </Panel>

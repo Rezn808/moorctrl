@@ -122,6 +122,13 @@ type Runner struct {
 	env           ProviderEnv
 	secrets       *secret.Box
 	maxIterations int
+	messaging     tools.Messaging
+}
+
+// WithMessaging enables the send_message tool on the runner.
+func (r *Runner) WithMessaging(m tools.Messaging) *Runner {
+	r.messaging = m
+	return r
 }
 
 // NewRunner builds a runtime runner.
@@ -398,7 +405,12 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 		log.Printf("[agent] append user turn failed: %v", err)
 	}
 
-	toolCtx := &tools.ToolContext{Ctx: ctx, AgentID: req.AgentID, RunID: traceID, Memory: r.st}
+	toolCtx := &tools.ToolContext{
+		Ctx: ctx, AgentID: req.AgentID, RunID: traceID, Memory: r.st, Messaging: r.messaging,
+		AgentName: agentRecord.Name, Autonomy: agentRecord.Autonomy,
+		RequireApproval: guardrails.RequireHumanApproval, AllowedChannels: guardrails.AllowedChannels,
+		MaxActionsPerDay: guardrails.MaxActionsPerDay,
+	}
 	totalIn, totalOut := 0, 0
 	totalCost := 0.0
 	iterations := 0

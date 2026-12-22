@@ -39,6 +39,10 @@ Super admins implicitly hold every tab. Non-super-admin accounts hold the normal
 | `GET /api/admin/agent/channels` | any tab |
 | `POST|PATCH|DELETE /api/admin/agent/channels…` | `agent:/operations` |
 | `POST /api/webhooks/photon/{token}` | public: unguessable URL token + Standard Webhooks signature when a signing secret is saved |
+| `GET /api/admin/agent/contacts` | any tab |
+| `POST|PATCH|DELETE /api/admin/agent/contacts…` | `agent:/operations` |
+| `GET /api/admin/agent/conversations…`, `GET /api/admin/agent/approvals` | `agent:/operations` or `agent:/runs` |
+| `PATCH /api/admin/agent/conversations/{id}`, `POST …/conversations/{id}/messages`, `POST …/approvals/{id}/approve`, `POST …/approvals/{id}/reject` | `agent:/operations` |
 | `GET /api/admin/agent/jobs`, `/events`, `/config` | any tab |
 | `POST /api/admin/agent/jobs/{id}/retry`, `POST /api/admin/agent/events/{id}/replay` | `agent:/operations` |
 | `POST /api/admin/agent/run` | `agent:/operations` |
@@ -167,6 +171,16 @@ Channel connections (`agent_channel_connections`, currently provider `photon`) h
 - **Scoping.** Webhook bodies are size-limited (256 KiB) and must be valid JSON. The handler looks the channel up by token, then performs all writes in that channel's organization context. Disabled channels acknowledge webhooks with 200 but record nothing. Inbound events store only normalized fields (event/message id, platform, from/to handles, space id, sender kind, a truncated text preview) through the secret-key redactor — never credentials.
 - **Trust boundary.** Photon project IDs, API keys and webhook secrets are operator-supplied; treat Agent Operations as privileged configuration access. The webhook URL must be reachable from Photon: set `MOORCTL_PUBLIC_API_URL` when running behind a reverse proxy or in containers.
 
+### Messaging execution and guardrails
+
+- **Consent is enforced in the service.** Only contacts with `consent_status = subscribed` and `is_active = true` can be messaged, by agents or by manual replies. Stop keywords (`STOP`, `STOPALL`, `UNSUBSCRIBE`, `CANCEL`, `END`, `QUIT`) in an inbound webhook set the contact to `unsubscribed`; `START`, `UNSTOP`, `YES` restore `subscribed`. Agents cannot change consent.
+- **Guardrails are enforced server-side.** `send_message` requires `ai:message.send`; the runtime only offers the tool to agents holding that permission. The messaging service then checks the run's combined guardrails: the platform must map to an allowed channel (`sms` for SMS + iMessage, `chat` for WhatsApp/Telegram, `email` for email; an empty allowlist allows nothing) and the agent's outbound message count in the last 24 hours must be below `max_actions_per_day`.
+- **Human approval by default.** Unless the agent's autonomy is `execute_auto` *and* its guardrails do not require human approval, the draft is parked as `awaiting_approval` and only a human approving it can queue the `message.send` job. Approval decisions require `agent:/operations`, are audited (`approval.approve`, `approval.reject`), and can only be applied while the approval is `pending` (second decision → 409). The approver may edit the message body; the edited text replaces the draft.
+- **Inbound events.** Inbound Photon messages (human/user senders only; agent/bot senders are ignored to prevent loops) are recorded as inbound messages plus a `channel.message.received` event with a truncated text preview. Bodies are stored up to database limits; never credentials.
+- **Worker delivery.** `message.send` jobs are claimed with `FOR UPDATE SKIP LOCKED` and processed in the message's organization context. The Photon API key is decrypted only in memory for the request; the `Idempotency-Key` header is the message id so retries cannot duplicate sends at Photon. Failures are recorded on the message (bounded error text) and on the job. Outbound messages without a Photon conversation space fail closed (the contact must message first).
+- **Manual inbox replies** are human actions and bypass the agent approval gate, but still require Agent Operations, a subscribed contact and an enabled channel; they are audited as `message.send` on the conversation.
+- **Tenant isolation.** Contacts, conversations, messages, approvals and their endpoints are organization-scoped; other organizations' ids behave as 404. Assets locked behind the unguessable webhook token resolve to that channel's organization only.
+
 ## 7. Data protection and input handling
 
 - **Secrets in the database.** The only stored third-party secret is a provider API key, which is always encrypted with AES-256-GCM as described above. Operator passwords are bcrypt-hashed and excluded from JSON serialization. No OAuth tokens, cloud credentials or message-provider secrets are stored by moorCtlr.
@@ -190,6 +204,9 @@ Every control-plane mutation writes an `agent_admin_audit` row with the actor (u
 
 - `job.retry`, `event.replay`, `provider.probe`
 - `channel.create`, `channel.update`, `channel.delete`
+- `contact.create`, `contact.update`, `contact.delete`
+- `conversation.update`, `message.send` (manual inbox reply)
+- `approval.approve`, `approval.reject`
 
 Read-only decisions (the simulator) and agent runs are intentionally not audit rows; runs are recorded as traces and run events. Audit writes happen after the transaction commits. Listing jobs/events/configuration requires any tab and is not audited; retrying jobs, replaying events and queueing probes require Agent Operations and are audited.
 
@@ -215,7 +232,7 @@ Read-only decisions (the simulator) and agent runs are intentionally not audit r
 
 ## 11. Explicit non-goals and limitations
 
-- moorCtlr does not execute outbound actions (message send, content publish, workflow execution). Those skills and permissions exist so you can model, evaluate and simulate them; real execution requires your connector with its own approval gate.
+- moorCtlr executes outbound messages (SMS/iMessage through Photon `send_message`) with consent, channel allowlists, daily caps and human approval enforced server-side. It does not publish content or run arbitrary external workflows — `content.publish` and `workflow.execute` remain governance definitions for your own executor with its own approval gate. Delivery receipts from Photon (`delivered`/`failed` callbacks) and automatic conversation automation (auto-replies, playbooks) are not implemented yet: replies are manual or approved drafts, and outbound messages require an existing Photon conversation space. No quiet-hours enforcement yet — use approval mode and consent for compliance.
 - The built-in runtime is single-tenant by design: one deployment, one PostgreSQL database, agents share the process's network identity. It is not a sandbox for untrusted code.
 - Traces store prompts, tool arguments, tool results and responses so operators can debug runs. Treat the database as sensitive; redaction covers common secret key names but cannot detect secrets pasted into prompt text.
 - Provider connection base URLs can point at any host reachable from the server. This is intentional (self-hosted vLLM/Ollama, internal gateways) and is why mutations and model discovery require the Agent Operations tab.

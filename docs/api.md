@@ -485,6 +485,92 @@ Public webhook receiver for Photon. The channel is looked up by its unguessable 
 - `message.received` events (Photon payload `data.object` with a message id) are recorded as durable domain events `channel.message.received` with normalized fields: `connection_id`, `provider`, `event_id`, `event_type`, `message_id`, `platform`, `from`, `to`, `space_id`, `sent_by_kind`, `summary` (text preview, max 500 chars). Other event types are recorded as `channel.event` with `connection_id`, `provider`, `event_id`, `event_type`.
 - Each accepted webhook updates the channel's `last_event_at`. Recorded events are visible in `GET /api/admin/agent/events?topic=channel.message.received`.
 
+## Contacts, conversations & message approvals
+
+The messaging pipeline covers contacts with consent, a shared inbox per contact and the human approval queue for agent-drafted outbound messages. Tenant-scoped like every other resource.
+
+### Contacts
+
+#### `GET /api/admin/agent/contacts?q=&limit=200`
+
+Any console tab. Returns `{"contacts": [Contact]}` ordered by name; `q` searches name, phone, email and notes (max 120 chars).
+
+```jsonc
+{
+  "id": "uuid", "name": "Guest One", "phone": "+15551230001", "email": "guest@example.com",
+  "tags": ["vip"], "notes": "",
+  "consent_status": "subscribed",            // subscribed | pending | unsubscribed
+  "consent_source": "booking form", "consent_at": "2026-01-01T00:00:00Z",
+  "timezone": "", "is_active": true, "created_at": "…", "updated_at": "…"
+}
+```
+
+#### `POST /api/admin/agent/contacts`
+
+Requires `agent:/operations`. Body: `name`, `phone` (required; normalized to digits with an optional leading `+`, 7–20 digits), `email`, `tags`, `notes`, `consent_status` (default `subscribed`), `consent_source`, `timezone`. Phone numbers are unique per organization (`409` on duplicate). `201` → `{"contact": Contact}`; audited `contact.create`.
+
+#### `PATCH /api/admin/agent/contacts/{id}`
+
+Partial update of the same fields plus `is_active`. Returns `{"contact": Contact}`; audited `contact.update`. Use `consent_status: "unsubscribed"` to record an opt-out or `"subscribed"` to record consent again.
+
+#### `DELETE /api/admin/agent/contacts/{id}`
+
+Deletes the contact, its conversations and messages. Returns `{"ok": true}`; audited `contact.delete`.
+
+### Conversations (inbox)
+
+#### `GET /api/admin/agent/conversations?limit=100`
+
+Requires `agent:/operations` or `agent:/runs`. Returns `{"conversations": [Conversation]}` ordered by latest activity. Each conversation includes `contact_id`, `contact_name`, `contact_phone`, `channel_connection_id`, `channel_name`, `platform`, `external_space_id`, `provider_sender_id`, `status` (`open | paused | closed`), `automation_paused`, `last_message_at`, `last_inbound_at`, `last_message_preview`, `last_message_direction`.
+
+#### `GET /api/admin/agent/conversations/{id}?limit=200`
+
+Returns `{"conversation": Conversation, "messages": [Message]}` with messages in chronological order. `Message`: `id`, `conversation_id`, `contact_id`, `channel_connection_id`, `direction` (`inbound | outbound`), `status` (`received | queued | awaiting_approval | sending | sent | delivered | failed | rejected | cancelled`), `body`, `platform`, `provider_message_id`, `from_handle`, `to_handle`, `agent_id`, `agent_name`, `trace_id`, `approval_id`, `error`, `sent_at`, `delivered_at`, `created_at`, `updated_at`.
+
+#### `PATCH /api/admin/agent/conversations/{id}`
+
+Requires `agent:/operations`. Body `{ "automation_paused": true }` and/or `{ "status": "open|paused|closed" }`. Returns `{"conversation": Conversation}`; audited `conversation.update`.
+
+#### `POST /api/admin/agent/conversations/{id}/messages`
+
+Requires `agent:/operations`. Manual human reply; bypasses the agent approval queue but still enforces contact consent (unsubscribed → `409`), an enabled channel and a Photon conversation space before delivery.
+
+```json
+{ "body": "See you Friday!" }
+```
+
+`201 Created` → `{"message": Message}` (status `queued`). A `message.send` job is enqueued immediately; audited as `message.send` with the conversation as target.
+
+### Approvals
+
+#### `GET /api/admin/agent/approvals?status=&limit=100`
+
+Requires `agent:/operations` or `agent:/runs`. Returns `{"approvals": [Approval]}` with pending items first. `status` ∈ `pending | approved | rejected | sent | failed | cancelled`.
+
+```jsonc
+{
+  "id": "uuid", "conversation_id": "uuid", "contact_id": "uuid", "contact_name": "Guest One", "contact_phone": "+15551230001",
+  "agent_id": "uuid", "agent_name": "Analyst", "trace_id": "…",
+  "to_handle": "+15551230001", "platform": "imessage", "body": "Hi Guest One, your room is ready for Friday!",
+  "status": "pending", "reason": "Agent guardrails require human approval", "message_id": "uuid",
+  "decided_by": "", "decided_at": null, "created_at": "…", "updated_at": "…"
+}
+```
+
+#### `POST /api/admin/agent/approvals/{id}/approve`
+
+Requires `agent:/operations`. Body `{ "body": "optional edited text" }`. Approving moves the linked message to `queued` (with the edited body when supplied) and enqueues a `message.send` job. `200 OK` → `{"approval": Approval, "job": Job}`. `409` when the approval is no longer pending; `404` for other organizations. Audited `approval.approve`.
+
+#### `POST /api/admin/agent/approvals/{id}/reject`
+
+Requires `agent:/operations`. Body `{ "reason": "optional, max 500 chars" }`. Marks the approval and its message `rejected`; nothing is sent. Returns `{"approval": Approval}`; audited `approval.reject`.
+
+### `send_message` runtime tool and `message.send` jobs
+
+Agents holding `ai:message.send` can call `send_message` with `{"to": "+15551230001" | "<contact uuid>", "body": "…"}`. The server resolves the contact, refuses inactive/non-subscribed contacts, picks the latest conversation's channel/platform (or the organization's default configured channel), enforces the agent's allowed channels (`sms` covers SMS + iMessage, `chat` covers WhatsApp/Telegram) and `max_actions_per_day` (outbound messages in the last 24h), then either parks the draft in Approvals (`awaiting_approval`) or queues `message.send` directly (`execute_auto` with no approval requirement). Inbound Photon `message.received` webhooks create/refresh the contact, conversation and inbound message automatically and apply `STOP`/`START` keywords.
+
+`message.send` jobs call `POST {MOORCTL_PHOTON_API_BASE_URL}/v1/projects/{project_id}/messages` with `Authorization: Bearer <decrypted channel key>`, `Idempotency-Key: <message id>` and body `{"spaceId": conversation.external_space_id, "senderId": conversation.provider_sender_id || channel.default_sender_id, "content": {"type": "text", "format": "plain", "text": body}}`. Success records `sent`, `sent_at` and `provider_message_id` (and marks the approval `sent`); failures mark the message `failed` with a bounded error and retry with the job backoff.
+
 ## Runtime
 
 ### `POST /api/admin/agent/run`

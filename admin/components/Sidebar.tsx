@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
-  Activity, Anchor, BarChart3, BookOpen, Bot, Brain, Cloud, Cpu, Database, GitBranch,
-  GraduationCap, LayoutDashboard, LogOut, Play, ScrollText, Settings, ShieldCheck, Users, Wrench,
+  Activity, Anchor, BarChart3, BookOpen, Bot, Brain, ClipboardCheck, Cloud, Contact as ContactIcon, Cpu, Database, GitBranch,
+  GraduationCap, LayoutDashboard, LogOut, MessageSquare, Play, ScrollText, Settings, ShieldCheck, Users, Wrench,
 } from "lucide-react";
 import { useState } from "react";
 import { useConsole } from "@/contexts/ConsoleContext";
@@ -39,6 +39,14 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/operations", label: "Agent Operations", icon: Cpu, visible: canControlPlane },
       { href: "/traces", label: "Execution Traces", icon: Activity, visible: canRunRead },
       { href: "/jobs", label: "Jobs & Events", icon: Database, visible: anyTab },
+    ],
+  },
+  {
+    label: "Messaging",
+    items: [
+      { href: "/contacts", label: "Contacts", icon: ContactIcon, visible: anyTab },
+      { href: "/inbox", label: "Conversations", icon: MessageSquare, visible: canRunRead },
+      { href: "/approvals", label: "Approvals", icon: ClipboardCheck, visible: canRunRead },
     ],
   },
   {

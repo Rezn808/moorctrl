@@ -45,6 +45,7 @@ const (
 // Built-in job kinds.
 const (
 	JobKindProviderProbe = "provider.probe"
+	JobKindMessageSend   = "message.send"
 )
 
 // ErrJobNotRetryable is returned when retrying a job that is not failed or dead.

@@ -22,6 +22,7 @@ import (
 	"github.com/moorctl/moorctl/internal/api"
 	"github.com/moorctl/moorctl/internal/auth"
 	"github.com/moorctl/moorctl/internal/config"
+	"github.com/moorctl/moorctl/internal/messaging"
 	"github.com/moorctl/moorctl/internal/secret"
 	"github.com/moorctl/moorctl/internal/store"
 	"github.com/moorctl/moorctl/internal/worker"
@@ -75,11 +76,12 @@ func main() {
 		Kind: agent.KindOpenAICompatible, BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey,
 		Model: cfg.LLMModel, Timeout: cfg.LLMTimeout,
 	}
-	runner := agent.NewRunner(st, rec, tools.DefaultRegistry(), env, secrets, cfg.MaxAgentIterations)
+	runner := agent.NewRunner(st, rec, tools.DefaultRegistry(), env, secrets, cfg.MaxAgentIterations).WithMessaging(messaging.New(st))
 	server := api.New(cfg, st, tokens, runner, secrets)
 	if cfg.WorkerEnabled {
 		w := worker.New(st, secrets,
 			time.Duration(cfg.ProviderProbeIntervalSeconds)*time.Second, 20*time.Second)
+		w.PhotonAPIBaseURL = cfg.PhotonAPIBaseURL
 		go w.Run(ctx, time.Duration(cfg.WorkerIntervalSeconds)*time.Second)
 	}
 
