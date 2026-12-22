@@ -37,6 +37,9 @@ const (
 	TopicProviderDeleted = "provider.deleted"
 	TopicRunCompleted    = "agent.run.completed"
 	TopicRunFailed       = "agent.run.failed"
+
+	TopicChannelMessageReceived = "channel.message.received"
+	TopicChannelEvent           = "channel.event"
 )
 
 // Built-in job kinds.

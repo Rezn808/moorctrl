@@ -59,6 +59,9 @@ func (s *Server) Router() http.Handler {
 	r.HandleFunc("/api/health", s.handleHealth).Methods(http.MethodGet)
 	r.HandleFunc("/api/auth/login", s.handleLogin).Methods(http.MethodPost)
 	r.HandleFunc("/api/auth/signup", s.handleSignup).Methods(http.MethodPost)
+	// Messaging provider webhooks are authenticated by their unguessable URL
+	// token plus Standard Webhooks signatures when a signing secret is saved.
+	r.HandleFunc("/api/webhooks/photon/{token}", s.handlePhotonWebhook).Methods(http.MethodPost)
 
 	api := r.PathPrefix("/api").Subrouter()
 	api.Use(s.middlewareAuth)
@@ -108,6 +111,15 @@ func (s *Server) Router() http.Handler {
 	api.HandleFunc("/admin/agent/providers/{id}", s.requireMutate(s.handleUpdateProvider)).Methods(http.MethodPatch)
 	api.HandleFunc("/admin/agent/providers/{id}", s.requireMutate(s.handleDeleteProvider)).Methods(http.MethodDelete)
 	api.HandleFunc("/admin/agent/providers/{id}/probe", s.requireMutate(s.handleProbeProvider)).Methods(http.MethodPost)
+
+	// Messaging channels (SMS / iMessage via Photon). Reads accept any tab;
+	// connecting, changing or removing channels requires Agent Operations.
+	api.HandleFunc("/admin/agent/channels",
+		s.requireTabs(s.handleListChannels, access.TabOperations, access.TabPolicies, access.TabRuns, access.TabAudit)).
+		Methods(http.MethodGet)
+	api.HandleFunc("/admin/agent/channels", s.requireMutate(s.handleCreateChannel)).Methods(http.MethodPost)
+	api.HandleFunc("/admin/agent/channels/{id}", s.requireMutate(s.handleUpdateChannel)).Methods(http.MethodPatch)
+	api.HandleFunc("/admin/agent/channels/{id}", s.requireMutate(s.handleDeleteChannel)).Methods(http.MethodDelete)
 
 	// Background jobs, domain events and runtime configuration (read-only,
 	// non-secret). Mutations require Agent Operations; reads accept any tab.

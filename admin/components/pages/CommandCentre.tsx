@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  adminAPI, AgentOperationsSummary, AgentTraceRun, EventCounts, EventRecord, Job, JobCounts,
+  adminAPI, AgentOperationsSummary, AgentTraceRun, ChannelConnection, EventCounts, EventRecord, Job, JobCounts,
   ProviderConnection, RuntimeConfig,
 } from "@/lib/api";
 import { useConsole } from "@/contexts/ConsoleContext";
@@ -11,9 +11,10 @@ import { PageHeader } from "@/components/PageHeader";
 import { Panel, Stat, extractErr, fmtCost, fmtDate, fmtDuration } from "@/components/ui";
 import { Badge, statusTone } from "@/components/control-plane/shared";
 import { ConnectModelModal } from "@/components/control-plane/ConnectModelModal";
+import { ConnectChannelModal } from "@/components/control-plane/ConnectChannelModal";
 import { kindLabel, healthTone } from "@/components/control-plane/providerPresets";
 import {
-  ArrowRight, Bot, Cloud, Database, GitBranch, LayoutDashboard, Play, ScrollText, ShieldCheck, Star, Users, Wrench,
+  ArrowRight, Bot, Cloud, Database, GitBranch, LayoutDashboard, MessageSquare, Play, ScrollText, ShieldCheck, Star, Users, Wrench,
 } from "lucide-react";
 
 function timeAgo(iso: string | null | undefined): string {
@@ -34,6 +35,17 @@ function MiniStat({ label, value, tone }: { label: string; value: React.ReactNod
       <div style={{ fontSize: 17, fontWeight: 700, color: tone, fontVariantNumeric: "tabular-nums", lineHeight: 1.25 }}>{value}</div>
     </div>
   );
+}
+
+function channelCapLabel(cap: string): string {
+  switch (cap) {
+    case "imessage": return "iMessage";
+    case "sms": return "SMS/RCS";
+    case "whatsapp": return "WhatsApp";
+    case "telegram": return "Telegram";
+    case "email": return "Email";
+    default: return cap;
+  }
 }
 
 function StateText({ tone, children }: { tone: string; children: React.ReactNode }) {
@@ -60,22 +72,26 @@ export function CommandCentre() {
   const [events, setEvents] = useState<EventRecord[]>([]);
   const [eventCounts, setEventCounts] = useState<EventCounts | null>(null);
   const [providers, setProviders] = useState<ProviderConnection[]>([]);
+  const [channels, setChannels] = useState<ChannelConnection[]>([]);
   const [cfg, setCfg] = useState<RuntimeConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [connectOpen, setConnectOpen] = useState(false);
   const closeConnect = useCallback(() => setConnectOpen(false), []);
+  const [channelOpen, setChannelOpen] = useState(false);
+  const closeChannel = useCallback(() => setChannelOpen(false), []);
 
   const load = useCallback(async (spin = false) => {
     if (spin) setRefreshing(true);
     try {
-      const [opsRes, trRes, jobsRes, evRes, provRes, cfgRes] = await Promise.all([
+      const [opsRes, trRes, jobsRes, evRes, provRes, chanRes, cfgRes] = await Promise.all([
         adminAPI.getAgentOperations(24),
         adminAPI.listAgentTraces({ limit: 6 }),
         adminAPI.listJobs({ limit: 6 }),
         adminAPI.listEvents({ limit: 6 }),
         adminAPI.listProviders(),
+        adminAPI.listChannels(),
         adminAPI.getConfig(),
       ]);
       setOps(opsRes.data);
@@ -85,6 +101,7 @@ export function CommandCentre() {
       setEvents(evRes.data.events || []);
       setEventCounts(evRes.data.counts);
       setProviders(provRes.data.providers || []);
+      setChannels(chanRes.data.channels || []);
       setCfg(cfgRes.data);
       setError("");
     } catch (e: unknown) {
@@ -101,11 +118,12 @@ export function CommandCentre() {
     return () => clearInterval(id);
   }, [load]);
 
-  // Light provider poll so health badges and default changes show up without a
-  // full dashboard reload (the background worker writes probe results).
+  // Light provider + channel poll so health badges, default changes and
+  // inbound webhook evidence show up without a full dashboard reload.
   useEffect(() => {
     const id = setInterval(() => {
       adminAPI.listProviders().then(r => setProviders(r.data.providers || [])).catch(() => undefined);
+      adminAPI.listChannels().then(r => setChannels(r.data.channels || [])).catch(() => undefined);
     }, 8000);
     return () => clearInterval(id);
   }, []);
@@ -139,6 +157,7 @@ export function CommandCentre() {
     { href: "/audit", title: "Review audit", body: "Operator changes with before/after snapshots.", icon: ScrollText, color: "#60a5fa" },
   ];
   const connectedProvider = defaultProvider;
+  const connectedChannel = useMemo(() => channels.find(c => c.is_default) || channels[0], [channels]);
 
   return (
     <div>
@@ -211,6 +230,47 @@ export function CommandCentre() {
                 </span>
               )}
             </button>
+            <button
+              type="button"
+              onClick={() => setChannelOpen(true)}
+              className="card-link command-card"
+              title={connectedChannel ? "Manage the SMS / iMessage channel or connect another" : "Connect SMS / iMessage (Photon)"}
+              style={{
+                borderLeft: "2px solid #a78bfa", textAlign: "left", width: "100%", fontFamily: "inherit",
+                color: "inherit", cursor: "pointer",
+              }}
+            >
+              <MessageSquare size={16} style={{ color: "#a78bfa", flexShrink: 0, marginTop: 1 }} />
+              {connectedChannel ? (
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span className="kv-label" style={{ display: "block", fontSize: 8.5, letterSpacing: "0.1em", marginBottom: 1 }}>Channel connected</span>
+                  <span style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 12, fontWeight: 700 }}>{connectedChannel.name}</span>
+                    {connectedChannel.is_default
+                      ? <Badge tone="#60a5fa"><Star size={9} /> default</Badge>
+                      : <Badge tone="#fbbf24">not default</Badge>}
+                    <Badge tone="#a78bfa">Photon</Badge>
+                    {connectedChannel.status === "disabled" && <Badge tone="#94a3b8">disabled</Badge>}
+                  </span>
+                  <span style={{ display: "block", fontSize: 10, color: "var(--text-secondary)", marginTop: 2, lineHeight: 1.4, fontFamily: "var(--font-mono)", wordBreak: "break-word" }}>
+                    {connectedChannel.capabilities.map(channelCapLabel).join(" · ") || "no capabilities selected"}
+                  </span>
+                  <span style={{ display: "block", fontSize: 10, color: "var(--text-muted)", marginTop: 1, lineHeight: 1.4 }}>
+                    {connectedChannel.last_event_at ? `Last webhook ${timeAgo(connectedChannel.last_event_at)} · ` : "No webhook events yet · "}
+                    {channels.length > 1 ? `${channels.length} channels · ` : ""}Click to manage.
+                  </span>
+                </span>
+              ) : (
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: 12, fontWeight: 700 }}>Connect SMS / iMessage</span>
+                  <span style={{ display: "block", fontSize: 10, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.4 }}>
+                    {operator.can_mutate
+                      ? "Photon for iMessage + SMS/RCS — set up the channel right here."
+                      : "No SMS / iMessage channel yet. Connecting requires Agent Operations."}
+                  </span>
+                </span>
+              )}
+            </button>
             {actionCards.map(card => {
               const Icon = card.icon;
               return (
@@ -230,6 +290,14 @@ export function CommandCentre() {
             canMutate={operator.can_mutate}
             initialProviders={providers}
             onClose={closeConnect}
+            onChanged={handleProvidersChanged}
+            notify={notify}
+          />
+          <ConnectChannelModal
+            open={channelOpen}
+            canMutate={operator.can_mutate}
+            initialChannels={channels}
+            onClose={closeChannel}
             onChanged={handleProvidersChanged}
             notify={notify}
           />
@@ -315,6 +383,9 @@ export function CommandCentre() {
                 <Link href="/policies" className="card-link" style={workspaceLink}>
                   <ShieldCheck size={12} /> Policies &amp; Permissions
                 </Link>
+                <button type="button" className="card-link" onClick={() => setChannelOpen(true)} style={{ ...workspaceLink, fontFamily: "inherit", color: "inherit", cursor: "pointer" }}>
+                  <MessageSquare size={12} /> SMS / iMessage
+                </button>
               </div>
             </section>
           </div>
@@ -393,6 +464,21 @@ export function CommandCentre() {
                       {noProvider
                         ? "Click Connect a model above, or set MOORCTL_LLM_API_KEY on the server"
                         : <>{runtime.model || "no default model"}{defaultProvider ? ` · probe ${defaultProvider.health_status} (${timeAgo(defaultProvider.last_checked_at)})` : " · environment fallback"}</>}
+                    </td>
+                  </tr>
+                  <tr style={{ borderTop: "1px solid var(--border)" }}>
+                    <td style={td}><strong>Messaging channel</strong></td>
+                    <td style={td}>{connectedChannel ? `${connectedChannel.name} · Photon` : "Not connected"}</td>
+                    <td style={td}><Badge tone="#94a3b8">webhook + API</Badge></td>
+                    <td style={td}>{connectedChannel
+                      ? connectedChannel.status === "configured"
+                        ? <StateText tone="#4ade80">ready</StateText>
+                        : <StateText tone="#fbbf24">disabled</StateText>
+                      : <StateText tone="#fbbf24">not connected</StateText>}</td>
+                    <td style={{ ...td, color: "var(--text-muted)" }}>
+                      {connectedChannel
+                        ? <>{connectedChannel.capabilities.map(channelCapLabel).join(" · ")}{connectedChannel.is_default ? " · default" : " · not default"} · {connectedChannel.last_event_at ? `last webhook ${timeAgo(connectedChannel.last_event_at)}` : "no webhook events yet"}</>
+                        : "Click Connect SMS / iMessage above. A webhook URL is ready as soon as Photon is connected."}
                     </td>
                   </tr>
                   <tr style={{ borderTop: "1px solid var(--border)" }}>

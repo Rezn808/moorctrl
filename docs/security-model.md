@@ -36,6 +36,9 @@ Super admins implicitly hold every tab. Non-super-admin accounts hold the normal
 | All control-plane mutations (`POST`/`PATCH` agents, skills, teams, workflows, blocks, publish) | `agent:/operations` |
 | `GET /api/admin/agent/providers` | any tab |
 | `POST|PATCH|DELETE /api/admin/agent/providers…`, `…/providers/discover`, `…/providers/local`, `…/providers/{id}/probe`, `…/providers/oauth/openrouter` | `agent:/operations` |
+| `GET /api/admin/agent/channels` | any tab |
+| `POST|PATCH|DELETE /api/admin/agent/channels…` | `agent:/operations` |
+| `POST /api/webhooks/photon/{token}` | public: unguessable URL token + Standard Webhooks signature when a signing secret is saved |
 | `GET /api/admin/agent/jobs`, `/events`, `/config` | any tab |
 | `POST /api/admin/agent/jobs/{id}/retry`, `POST /api/admin/agent/events/{id}/replay` | `agent:/operations` |
 | `POST /api/admin/agent/run` | `agent:/operations` |
@@ -155,6 +158,15 @@ Provider connections (`agent_provider_connections`) let operators configure any 
 - **Health probes.** `provider.probe` jobs are run by the embedded worker against the saved connection: the stored key is decrypted in memory, sent only to the saved base URL, and the response is reduced to a health status and a bounded error string. The probe never returns model data or key material to the API response. `POST …/providers/{id}/probe` only enqueues the job (audited as `provider.probe`) and requires Agent Operations.
 - **Durable queues.** `agent_jobs` and `agent_events` hold metadata and redacted payloads only; job results carry counts/timeouts or a bounded error. `POST …/jobs/{id}/retry` and `POST …/events/{id}/replay` require Agent Operations, are limited to failed/dead jobs or processed/failed/dead events, and are audited as `job.retry` / `event.replay`. `GET /api/admin/agent/config` accepts any tab but exposes only non-secret settings (presence flags for keys, never values).
 
+### Messaging channel connection security
+
+Channel connections (`agent_channel_connections`, currently provider `photon`) hold the credentials for sending and receiving SMS / iMessage and other Photon channels.
+
+- **Encryption at rest and write-only secrets.** The Photon project API key and optional webhook signing secret are sealed with AES-256-GCM (same key material as provider connections); responses only expose `has_api_key` / `api_key_hint` and `has_webhook_secret` / `webhook_secret_hint`. Audit snapshots are built from the non-secret view. Secrets are decrypted only to verify inbound webhooks (signing secret); API keys are only decrypted for sending in future message jobs.
+- **Webhook endpoint.** Each channel gets a 256-bit random `webhook_token` embedded in `POST /api/webhooks/photon/{token}`. The token is never listed in API responses except through the channel's own `webhook_url`. When a signing secret is saved, every request must carry valid Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`): HMAC-SHA256 over `id.timestamp.body`, constant-time comparison, `v1` scheme, ±5 minute timestamp window, `whsec_` base64 secret accepted. Requests with missing/invalid signatures are rejected with 401. Without a saved signing secret the unguessable URL token is the only authentication (the dialog warns about this).
+- **Scoping.** Webhook bodies are size-limited (256 KiB) and must be valid JSON. The handler looks the channel up by token, then performs all writes in that channel's organization context. Disabled channels acknowledge webhooks with 200 but record nothing. Inbound events store only normalized fields (event/message id, platform, from/to handles, space id, sender kind, a truncated text preview) through the secret-key redactor — never credentials.
+- **Trust boundary.** Photon project IDs, API keys and webhook secrets are operator-supplied; treat Agent Operations as privileged configuration access. The webhook URL must be reachable from Photon: set `MOORCTL_PUBLIC_API_URL` when running behind a reverse proxy or in containers.
+
 ## 7. Data protection and input handling
 
 - **Secrets in the database.** The only stored third-party secret is a provider API key, which is always encrypted with AES-256-GCM as described above. Operator passwords are bcrypt-hashed and excluded from JSON serialization. No OAuth tokens, cloud credentials or message-provider secrets are stored by moorCtlr.
@@ -177,6 +189,7 @@ Every control-plane mutation writes an `agent_admin_audit` row with the actor (u
 - `operator.create`, `operator.update`, `operator.delete`
 
 - `job.retry`, `event.replay`, `provider.probe`
+- `channel.create`, `channel.update`, `channel.delete`
 
 Read-only decisions (the simulator) and agent runs are intentionally not audit rows; runs are recorded as traces and run events. Audit writes happen after the transaction commits. Listing jobs/events/configuration requires any tab and is not audited; retrying jobs, replaying events and queueing probes require Agent Operations and are audited.
 
@@ -195,6 +208,7 @@ Read-only decisions (the simulator) and agent runs are intentionally not audit r
 - Restrict `MOORCTL_ALLOWED_ORIGINS` to your console origin.
 - Serve the API and console over HTTPS (terminate TLS at a reverse proxy). Because JWTs are sent as `Authorization` headers, keep the proxy from logging headers.
 - Set `MOORCTL_SEED_DEMO=false` unless you want the demo workspace.
+- Set `MOORCTL_PUBLIC_API_URL` to the externally reachable API base (for example `https://api.example.com/api`) so generated channel webhook URLs point at your public host behind a proxy.
 - Keep the embedded worker enabled (`MOORCTL_WORKER_ENABLED=true`) so provider probes and run-failure follow-ups are processed; it is safe with several API replicas (row-locked claims). Lower `MOORCTL_PROVIDER_PROBE_INTERVAL_SECONDS` if you want tighter health detection than the 15-minute default.
 - Use a dedicated PostgreSQL role that owns only the moorCtlr database.
 - If you add connectors or executors that perform external actions, keep human approval and channel guardrails enforced in that executor — the control plane decision is necessary but not sufficient.

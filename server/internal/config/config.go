@@ -58,6 +58,11 @@ type Config struct {
 	// for tests or a compatible gateway).
 	OpenRouterAuthURL    string
 	OpenRouterAPIBaseURL string
+
+	// PublicAPIURL is the externally reachable API base (for example
+	// https://api.example.com/api) used to build webhook URLs. When empty the
+	// request host and scheme are used.
+	PublicAPIURL string
 }
 
 // Load reads configuration from environment variables prefixed with MOORCTL_.
@@ -85,6 +90,8 @@ func Load() (*Config, error) {
 
 		OpenRouterAuthURL:    env("MOORCTL_OPENROUTER_AUTH_URL", "https://openrouter.ai/api/v1/auth/keys"),
 		OpenRouterAPIBaseURL: strings.TrimRight(env("MOORCTL_OPENROUTER_API_BASE_URL", "https://openrouter.ai/api/v1"), "/"),
+
+		PublicAPIURL: strings.TrimRight(env("MOORCTL_PUBLIC_API_URL", ""), "/"),
 	}
 	if cfg.TokenTTL <= 0 {
 		cfg.TokenTTL = 12 * time.Hour

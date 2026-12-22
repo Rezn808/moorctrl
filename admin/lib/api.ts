@@ -204,6 +204,42 @@ export interface ProviderConnectionInput {
   auto_discover?: boolean;
 }
 
+export type ChannelProvider = "photon";
+export type ChannelStatus = "configured" | "disabled";
+
+export interface ChannelConnection {
+  id: string;
+  provider: ChannelProvider;
+  name: string;
+  status: ChannelStatus;
+  project_id: string;
+  has_api_key: boolean;
+  api_key_hint: string;
+  has_webhook_secret: boolean;
+  webhook_secret_hint: string;
+  webhook_url: string;
+  default_sender_id: string;
+  capabilities: string[];
+  is_default: boolean;
+  last_event_at: string | null;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChannelInput {
+  provider?: string;
+  name?: string;
+  project_id?: string;
+  api_key?: string;
+  webhook_secret?: string;
+  clear_webhook_secret?: boolean;
+  default_sender_id?: string;
+  capabilities?: string[];
+  is_default?: boolean;
+  status?: string;
+}
+
 export interface LocalProviderCandidate {
   preset: string;
   name: string;
@@ -836,6 +872,12 @@ export const adminAPI = {
     api.get<{ candidates: LocalProviderCandidate[] }>("/admin/agent/providers/local"),
   exchangeOpenRouterCode: (data: OpenRouterExchangeInput) =>
     api.post<{ provider: ProviderConnection }>("/admin/agent/providers/oauth/openrouter", data),
+
+  // Messaging channels (SMS / iMessage via Photon)
+  listChannels: () => api.get<{ channels: ChannelConnection[] }>("/admin/agent/channels"),
+  createChannel: (data: ChannelInput) => api.post<{ channel: ChannelConnection }>("/admin/agent/channels", data),
+  updateChannel: (id: string, data: ChannelInput) => api.patch<{ channel: ChannelConnection }>(`/admin/agent/channels/${id}`, data),
+  deleteChannel: (id: string) => api.delete<{ ok: boolean }>(`/admin/agent/channels/${id}`),
 
   // Runtime & telemetry
   runAgent: (data: RunAgentInput) =>

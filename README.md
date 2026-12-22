@@ -20,6 +20,7 @@ It is a single Go binary (with an embedded background worker), a PostgreSQL data
 - **Multi-tenant organizations** — one deployment can host many organizations. Anyone can self-serve at **Create an organization** (email, password, org name) and immediately gets an isolated workspace seeded with the built-in skills and canonical workflow. Members can belong to several organizations and switch from the sidebar; each organization keeps its own agents, skills, teams, workflows, providers, traces, memory, jobs, events, audit log and members. Existing single-tenant installs upgrade into a `Default` organization automatically.
 - **Operational console** — a persistent, permission-aware sidebar grouping **Command** (Command Centre, Agent Operations, Execution Traces, Jobs & Events), **Intelligence** (Memory Explorer, Tool Registry), **Orchestration** (AI Agents, Skills Registry, AI Teams, Workflows & Sequences), **Execution** (Run Console, Model Providers), **Governance & Insights** (Policies & Permissions, Analytics & Outcomes, Audit & Debug, Configuration) and **Guides** (Framework Guide, How to Use).
 - **Model providers** — connect any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Google Gemini, vLLM, Ollama, LM Studio, …) or native Anthropic right from the Command Centre. One-click **Sign in with OpenRouter** (OAuth PKCE), automatic detection of local servers (Ollama, LM Studio, vLLM, llama.cpp) with one-click connect, presets, write-only API keys encrypted at rest, automatic model discovery on save, default models, and per-run provider + model selection. Background health probes record `healthy` / `unhealthy` per connection. Environment variables remain as a fallback.
+- **SMS / iMessage channels (Photon)** — right next to **Connect a model** on the Command Centre, connect a [Photon](https://photon.codes) project for iMessage, SMS/RCS, WhatsApp, Telegram and email. Project ID, write-only project API key and optional Standard Webhooks signing secret are encrypted at rest; a per-channel webhook URL is generated automatically (copy it into Photon), inbound events are signature-verified and recorded as `channel.message.received` events in the organization, and channels can be made default, disabled or removed from the dialog.
 - **Durable jobs, events & embedded worker** — control-plane and runtime actions emit domain events (`provider.created/updated/deleted`, `agent.run.completed/failed`). An in-process worker turns them into durable jobs — such as `provider.probe` health checks — with bounded retries, retry/replay controls, and dead-letter visibility. No broker or cron required.
 - **AI agents** — key, role, instructions, optional model override, autonomy level, explicit AI permissions, attached skills, guardrails (human approval, outbound channel allowlist, daily action cap) and a status lifecycle (`draft → active ⇄ paused → archived`).
 - **Skills registry** — 16 built-in, stage-scoped skills plus custom skills that reference registered runtime tools.
@@ -102,7 +103,8 @@ Models are configured in the console under **Model providers** — pick a preset
 
 1. **Sign in.** The console opens on the **Command Centre** — runtime identity, model-provider health, agents/teams/workflows, today's runs and tokens, queue depth, recent traces/jobs/events and an operational/degraded badge.
 2. **Connect a model provider.** Click the leading **Connect a model** card on the Command Centre. Fastest paths: **Sign in with OpenRouter** (OAuth PKCE in your browser — no key to paste), or one-click **Connect** on a detected local server (Ollama, LM Studio, vLLM, llama.cpp). For any other provider pick a preset (OpenAI, Anthropic, Gemini, OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, Ollama, vLLM, LM Studio or custom), enter the base URL and API key, and click **Connect model** — the model list is fetched automatically if you leave it empty (or use **Fetch models** to pick a specific default). The first connection becomes the default; API keys are encrypted at rest and never shown again. The embedded worker queues a `provider.probe` job and records `healthy` (or `unhealthy` with the error) on the connection.
-3. **Run an agent.** Open **Run Console**, pick an agent (for example **Analyst**), a provider connection and a model (choose a saved model or type any model id), then try:
+3. **Connect SMS / iMessage.** Click **Connect SMS / iMessage** (next to the model card) and paste your Photon project ID and project API key (plus the webhook signing secret if you have one), choose the capabilities (iMessage + SMS by default) and connect. Copy the generated **webhook URL** into your Photon project's webhook destination — inbound events appear under **Jobs & Events** as `channel.message.received` and the channel card shows the last webhook time. The first channel becomes the default; you can add more, make another default, disable or delete channels from the same dialog.
+4. **Run an agent.** Open **Run Console**, pick an agent (for example **Analyst**), a provider connection and a model (choose a saved model or type any model id), then try:
    - `Remember that my preferred currency is EUR.` — the model calls `store_memory`, a trace is recorded and the fact appears in **Memory Explorer**.
    - `What is my preferred currency?` in the same session — the model calls `recall_memory` and answers `EUR`.
    Each run emits an `agent.run.completed` event, updates **Analytics & Outcomes** and appears under **Execution Traces** with its 11-stage workflow path.
@@ -115,6 +117,8 @@ Models are configured in the console under **Model providers** — pick a preset
 10. **Review the trail and configuration.** Every mutation — including provider connection changes, without keys — shows up under **Audit & Debug** with before/after snapshots. **Configuration** shows the non-secret runtime settings, key-encryption source, limits and worker intervals. **Framework Guide** and **How to Use** explain the model and walk through common tasks.
 
 ![moorCtlr Command Centre](docs/screenshots/overview.png)
+
+![moorCtlr Connect SMS / iMessage](docs/screenshots/channels.png)
 
 ![moorCtlr Model Providers](docs/screenshots/providers.png)
 
@@ -189,6 +193,7 @@ All server settings use the `MOORCTL_` prefix. See [.env.example](.env.example) 
 | `MOORCTL_MAX_AGENT_ITERATIONS` | `6` | Reasoning/tool-call loop bound (1–20). |
 | `MOORCTL_OPENROUTER_AUTH_URL` | `https://openrouter.ai/api/v1/auth/keys` | OpenRouter OAuth token-exchange endpoint (override for tests or a compatible gateway). |
 | `MOORCTL_OPENROUTER_API_BASE_URL` | `https://openrouter.ai/api/v1` | Base URL saved on connections created through OpenRouter sign-in. |
+| `MOORCTL_PUBLIC_API_URL` | derived from request host | Externally reachable API base (for example `https://api.example.com/api`) used to build channel webhook URLs behind a proxy or in Docker. |
 | `MOORCTL_WORKER_ENABLED` | `true` | Run the embedded background worker (events → jobs, provider health probes) inside the API process. |
 | `MOORCTL_WORKER_INTERVAL_SECONDS` | `5` | How often the worker claims due events and jobs. |
 | `MOORCTL_PROVIDER_PROBE_INTERVAL_SECONDS` | `900` | How often provider connections are re-probed for health (on start, on change, on failed runs and on this sweep). |
@@ -212,6 +217,8 @@ The console is a pure client of the JSON API under `/api`. Highlights:
 - `GET /api/admin/agent/providers/local` — detect local Ollama / LM Studio / vLLM / llama.cpp servers; `POST /api/admin/agent/providers/oauth/openrouter` — OAuth PKCE code exchange that stores an OpenRouter key
 - `GET /api/admin/agent/jobs`, `POST …/jobs/{id}/retry`, `GET /api/admin/agent/events`, `POST …/events/{id}/replay` — durable jobs and events
 - `GET /api/admin/agent/config` — non-secret runtime configuration
+- `GET|POST /api/admin/agent/channels`, `PATCH|DELETE /api/admin/agent/channels/{id}` — SMS / iMessage channel connections (Photon project credentials are write-only, webhook URL included)
+- `POST /api/webhooks/photon/{token}` — public Photon webhook receiver (Standard Webhooks signature verified when a signing secret is saved)
 - `POST /api/admin/agent/run` — execute an agent through the runtime with a selected provider connection and model
 - `GET /api/admin/agent/operations`, `/traces`, `/traces/{id}`, `/memories`, `/turns`, `/audit`
 - `GET|POST|PATCH|DELETE /api/admin/operators…` — super-admin operator management

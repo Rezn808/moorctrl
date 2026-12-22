@@ -423,6 +423,68 @@ Exchanges an OpenRouter OAuth PKCE authorization code for a user-controlled API 
 - `201 Created` → `{"provider": Provider}`. Upstream/authorization failures return `502` with the bounded OpenRouter error message; missing fields return `400`.
 - Audited as `provider.create` and emits a `provider.created` event (which queues a health probe).
 
+## Messaging channels (SMS / iMessage)
+
+Channel connections configure a messaging provider for the organization. The first provider is **Photon** (`provider: "photon"`), one project API for iMessage, SMS/RCS, WhatsApp, Telegram and email. Project API keys and webhook signing secrets are **write-only** (AES-256-GCM at rest, only masked hints returned). Listing requires any console tab; creating, updating and deleting require `agent:/operations`.
+
+Channel object (`Channel`):
+
+```jsonc
+{
+  "id": "uuid", "provider": "photon", "name": "Photon main", "status": "configured",   // or "disabled"
+  "project_id": "pho_prj_main",
+  "has_api_key": true, "api_key_hint": "…3456",
+  "has_webhook_secret": true, "webhook_secret_hint": "…Xz0=",
+  "webhook_url": "https://api.example.com/api/webhooks/photon/<token>",
+  "default_sender_id": "+15551234567",
+  "capabilities": ["imessage", "sms"],          // imessage | sms | whatsapp | telegram | email
+  "is_default": true,
+  "last_event_at": "2026-01-01T00:00:00Z", "last_error": "",
+  "created_at": "…", "updated_at": "…"
+}
+```
+
+### `GET /api/admin/agent/channels`
+
+Returns `{"channels": [Channel]}` ordered with the default channel first.
+
+### `POST /api/admin/agent/channels`
+
+```json
+{
+  "provider": "photon",
+  "name": "Photon main",
+  "project_id": "pho_prj_main",
+  "api_key": "pho_sk_…",
+  "webhook_secret": "whsec_…",
+  "default_sender_id": "+15551234567",
+  "capabilities": ["imessage", "sms"],
+  "is_default": false
+}
+```
+
+- `project_id` and `api_key` are required; `webhook_secret` is optional (when saved, inbound webhooks must carry a valid Standard Webhooks signature). `capabilities` defaults to `["imessage","sms"]`; unknown capabilities return `400`.
+- The first channel always becomes the default. Setting `is_default: true` clears the flag on others. Names are unique per organization (409 on conflict).
+- The webhook is `POST /api/webhooks/photon/<token>` where `<token>` is a random 256-bit value generated on create; the base URL comes from `MOORCTL_PUBLIC_API_URL` or the request host.
+- `201 Created` → `{"channel": Channel}`. Audited as `channel.create`.
+
+### `PATCH /api/admin/agent/channels/{id}`
+
+Partial update of `name`, `status` (`configured` | `disabled`), `project_id`, `api_key` (replace), `webhook_secret` (replace), `clear_webhook_secret: true`, `default_sender_id`, `capabilities`, `is_default: true`. Sending both a new secret and `clear_webhook_secret` returns `400`. Returns `{"channel": Channel}`; audited as `channel.update`.
+
+### `DELETE /api/admin/agent/channels/{id}`
+
+Deletes the channel (its webhook URL stops working immediately). When the default is deleted the oldest remaining channel is promoted. Returns `{"ok": true}`; audited as `channel.delete`.
+
+### `POST /api/webhooks/photon/{token}`
+
+Public webhook receiver for Photon. The channel is looked up by its unguessable URL token, then the request is processed in that channel's organization.
+
+- When the channel has a webhook signing secret, requests must include valid Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`); signature = HMAC-SHA256 over `<id>.<timestamp>.<body>` with the `whsec_`-prefixed base64 secret, timestamp within ±5 minutes. Invalid or missing signatures return `401`.
+- Body limit 256 KiB, JSON only (`400` otherwise). Unknown tokens return `404`. Disabled channels return `200 {"ok": true, "ignored": "channel disabled"}` without recording anything.
+- `message.received` events (Photon payload `data.object` with a message id) are recorded as durable domain events `channel.message.received` with normalized fields: `connection_id`, `provider`, `event_id`, `event_type`, `message_id`, `platform`, `from`, `to`, `space_id`, `sent_by_kind`, `summary` (text preview, max 500 chars). Other event types are recorded as `channel.event` with `connection_id`, `provider`, `event_id`, `event_type`.
+- Each accepted webhook updates the channel's `last_event_at`. Recorded events are visible in `GET /api/admin/agent/events?topic=channel.message.received`.
+
 ## Runtime
 
 ### `POST /api/admin/agent/run`
