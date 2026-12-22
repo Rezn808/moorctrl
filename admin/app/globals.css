@@ -280,3 +280,38 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   border-bottom: var(--hairline);
   font-size: 11px;
 }
+
+/* ── Visual workflow sequence composer ─────────────────────────────────── */
+.sequence-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: 8px;
+  align-items: start;
+}
+.sequence-viewport { min-height: 620px; max-height: 760px; }
+.sequence-aside { position: sticky; top: 12px; min-width: 0; }
+.sequence-library {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 130px);
+  min-height: 0;
+}
+.sequence-block-list {
+  display: grid;
+  gap: 6px;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 2px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+@media (max-width: 960px) {
+  .sequence-layout { grid-template-columns: minmax(0, 1fr); }
+  .sequence-aside { position: static; top: auto; }
+  .sequence-library { max-height: none; }
+  .sequence-block-list { overflow-y: visible; padding-right: 0; }
+}
+@media (max-width: 720px) {
+  .sequence-viewport { min-height: 460px; max-height: 560px; }
+}
+

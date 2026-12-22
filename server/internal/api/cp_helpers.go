@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"regexp"
 	"strings"
@@ -117,17 +118,19 @@ type cpTeamPayload struct {
 }
 
 type cpBlockPayload struct {
-	ID           *string `json:"id"`
-	Type         string  `json:"type"`
-	Stage        *string `json:"stage"`
-	AgentID      *string `json:"agent_id"`
-	TeamID       *string `json:"team_id"`
-	Label        *string `json:"label"`
-	ApprovalGate *bool   `json:"approval_gate"`
-	OnFailure    *string `json:"on_failure"`
-	Note         *string `json:"note"`
-	Position     *int    `json:"position"`
-	ChangeNote   *string `json:"change_note"`
+	ID           *string  `json:"id"`
+	Type         string   `json:"type"`
+	Stage        *string  `json:"stage"`
+	AgentID      *string  `json:"agent_id"`
+	TeamID       *string  `json:"team_id"`
+	Label        *string  `json:"label"`
+	ApprovalGate *bool    `json:"approval_gate"`
+	OnFailure    *string  `json:"on_failure"`
+	Note         *string  `json:"note"`
+	X            *float64 `json:"x"`
+	Y            *float64 `json:"y"`
+	Position     *int     `json:"position"`
+	ChangeNote   *string  `json:"change_note"`
 }
 
 type cpWorkflowCreatePayload struct {
@@ -775,6 +778,17 @@ func cpNormalizeBlockPayload(p cpBlockPayload, state *store.CPState) (store.CPWo
 	}
 	if len(b.Note) > controlplane.MaxNoteLen {
 		return b, cpBadRequest("Block note is too long (max %d characters)", controlplane.MaxNoteLen)
+	}
+	if p.X != nil || p.Y != nil {
+		if p.X == nil || p.Y == nil {
+			return b, cpBadRequest("Block canvas coordinates need both x and y")
+		}
+		if math.IsNaN(*p.X) || math.IsInf(*p.X, 0) || math.IsNaN(*p.Y) || math.IsInf(*p.Y, 0) ||
+			*p.X < -10000 || *p.X > 10000 || *p.Y < -10000 || *p.Y > 10000 {
+			return b, cpBadRequest("Block canvas coordinates must be finite numbers between -10000 and 10000")
+		}
+		x, y := *p.X, *p.Y
+		b.X, b.Y = &x, &y
 	}
 	explicitGate := p.ApprovalGate
 

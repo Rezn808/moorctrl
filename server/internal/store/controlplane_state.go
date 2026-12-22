@@ -100,6 +100,10 @@ type CPWorkflowBlock struct {
 	ApprovalGate bool   `json:"approval_gate"`
 	OnFailure    string `json:"on_failure"`
 	Note         string `json:"note,omitempty"`
+	// Optional canvas coordinates used by the visual sequence composer. Nil
+	// means the block has no saved layout and the console auto-arranges it.
+	X *float64 `json:"x,omitempty"`
+	Y *float64 `json:"y,omitempty"`
 }
 
 // CPWorkflowVersion is one immutable workflow version snapshot.

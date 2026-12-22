@@ -231,9 +231,9 @@ Same status body and transitions as agents. Activation requires at least one mem
   "name": "Research brief", "key": "optional", "description": "…",
   "start_canonical": true,
   "blocks": [
-    { "id": "optional-block-id", "type": "stage", "stage": "research", "label": "04 Research", "note": "…" },
-    { "id": "blk-analyst", "type": "agent", "stage": "research", "agent_id": "uuid", "approval_gate": false, "on_failure": "stop" },
-    { "id": "gate-review", "type": "gate", "stage": "approve", "label": "Human review", "approval_gate": true }
+    { "id": "optional-block-id", "type": "stage", "stage": "research", "label": "04 Research", "note": "…", "x": 0, "y": 0 },
+    { "id": "blk-analyst", "type": "agent", "stage": "research", "agent_id": "uuid", "approval_gate": false, "on_failure": "stop", "x": 0, "y": 110 },
+    { "id": "gate-review", "type": "gate", "stage": "approve", "label": "Human review", "approval_gate": true, "x": 40, "y": 220 }
   ],
   "change_note": "Initial version"
 }
@@ -241,6 +241,7 @@ Same status body and transitions as agents. Activation requires at least one mem
 
 - Block types: `stage`, `agent`, `team`, `gate`. `on_failure` ∈ `stop | continue | escalate` (default `stop`).
 - Agent/team blocks created without an explicit `approval_gate` default to requiring one on the `execute` stage.
+- Optional canvas coordinates `x` and `y` persist a block's position in the visual sequence composer (`PATCH …/workflows/{id}` and `POST …/blocks` accept them too). Supply both finite numbers in `[-10000, 10000]` or omit both; explicit `0` is preserved. Blocks without coordinates are auto-arranged by the console. Coordinates never affect publish checks.
 - If `blocks` is omitted and `start_canonical` is not `false`, the workflow starts with the canonical 11 stage blocks.
 - `201 Created` → `{"workflow": WorkflowView}`.
 
@@ -935,7 +936,7 @@ Every resource endpoint below is scoped to the organization in the session token
 ## Catalog reference
 
 - **Stages**: `listen`, `identify`, `classify`, `research`, `match`, `value`, `draft`, `validate`, `approve`, `execute`, `learn`.
-- **AI permissions**: `ai:memory.read`, `ai:memory.write`, `ai:research.web`, `ai:data.read`, `ai:data.write`, `ai:analytics.read`, `ai:draft.create`, `ai:message.send`, `ai:content.publish`, `ai:workflow.execute`, `ai:config.manage`.
+- **AI permissions**: `ai:memory.read`, `ai:memory.write`, `ai:research.web`, `ai:tool.invoke`, `ai:data.read`, `ai:data.write`, `ai:analytics.read`, `ai:draft.create`, `ai:message.send`, `ai:content.publish`, `ai:workflow.execute`, `ai:config.manage`.
 - **Autonomy**: `suggest`, `draft_only`, `execute_with_approval`, `execute_auto`.
 - **Orchestration modes**: `sequential`, `parallel`, `router`, `review`.
 - **Block types**: `stage`, `agent`, `team`, `gate`.

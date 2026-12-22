@@ -696,6 +696,9 @@ export interface ControlPlaneWorkflowBlock {
   approval_gate: boolean;
   on_failure: string;
   note?: string;
+  /** Optional canvas coordinates for the visual sequence composer. */
+  x?: number;
+  y?: number;
 }
 
 export interface ControlPlaneWorkflowVersion {
@@ -742,6 +745,8 @@ export interface ControlPlaneBlockInput {
   approval_gate?: boolean;
   on_failure?: string;
   note?: string;
+  x?: number;
+  y?: number;
   position?: number;
   change_note?: string;
 }
