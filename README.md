@@ -4,6 +4,8 @@
 
 moorCtlr gives you one place to define AI agents, skills, AI teams and workflow sequences, grant least-privilege AI permissions, simulate and enforce authorization, connect any model provider, run agents through a compact runtime, and watch durable traces, jobs, events, memory and an audit trail from one operational console.
 
+**Docs:** [Architecture](docs/architecture.md) · [API reference](docs/api.md) · [Security model](docs/security-model.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [MIT License](LICENSE)
+
 It is a single Go binary (with an embedded background worker), a PostgreSQL database and a Next.js console. No message broker, no vector database, no proprietary services, no gRPC surface and no credentials in the box.
 
 ![moorCtlr Command Centre](docs/screenshots/overview.png)
@@ -24,14 +26,14 @@ It is a single Go binary (with an embedded background worker), a PostgreSQL data
 - **Contacts, conversations inbox, approvals & real message sending** — a **Messaging** group in the sidebar: **Contacts** (E.164 normalization, consent status, tags, opt-outs; STOP/START keywords update consent automatically), **Conversations** (shared inbox per contact with inbound replies, agent messages and manual replies, pause/resume automation, close/reopen threads) and **Approvals** (human approval queue for agent-drafted messages with edit, approve & send or reject with reason). Agents send through the built-in `send_message` tool (requires `ai:message.send`); every send enforces consent, the agent's allowed channels (`sms` covers SMS + iMessage), the daily action cap and the approval gate. Approved and manual replies are delivered by the `message.send` worker job through Photon (`MOORCTL_PHOTON_API_BASE_URL`, default `https://api.photon.codes`).
 - **Playbooks & starter templates** — executable messaging sequences on **Orchestration → Playbooks**. Triggers are `inbound_message` (with optional keyword / channel filters), `contact_added` or `manual`; steps run in order and can ask an agent to draft a reply (`agent`), send a templated message (`send_message`, approval-gated by default) or wait (`wait`, seconds). Runs are durable (`queued → running / waiting → succeeded / failed`), snapshot their steps, render `{{contact.name}}`, `{{trigger.text}}` and friends, and wait for approvals/delays before continuing. Three one-click starter templates install a playbook and its active agent: **Hotel guest concierge** (inbound message → Hotel Concierge drafts a reply), **Airbnb stay assistant** (inbound message → Stay Assistant drafts a reply) and **Shopify fulfilment updates** (manual → shipped update → 3-day wait → delivery follow-up). Every send still goes through consent, channel allowlist, daily cap and approval guardrails.
 - **Connected tools (custom HTTP & MCP)** — the **Tool Registry** tab adds your own **HTTP tools** (name, description, GET/POST, URL, encrypted headers, JSON Schema parameters, timeout, required AI permissions) and connects remote **MCP servers** over Streamable HTTP (tools discovered via `initialize` + `tools/list` and named `mcp_<slug>_<tool>`, per-tool enable/disable and Refresh). Every connected tool declares at least one AI permission (the new **Call connected tools** capability `ai:tool.invoke` is the default) and is only sent to agents whose effective permissions include all of them; calls are recorded as `execution` spans in traces. Header values (bearer tokens, API keys) are sealed with AES-256-GCM, write-only and never returned.
-- **Durable jobs, events & embedded worker** — control-plane and runtime actions emit domain events (`provider.created/updated/deleted`, `agent.run.completed/failed`). An in-process worker turns them into durable jobs — such as `provider.probe` health checks — with bounded retries, retry/replay controls, and dead-letter visibility. No broker or cron required.
+- **Durable jobs, events & embedded worker** — control-plane, messaging and runtime actions emit domain events (`provider.created/updated/deleted`, `agent.run.completed/failed`, `channel.message.received`). An in-process worker turns them into durable jobs — such as `provider.probe` health checks and `message.send` deliveries — with bounded retries, retry/replay controls, and dead-letter visibility. No broker or cron required.
 - **AI agents** — key, role, instructions, optional model override, autonomy level, explicit AI permissions, attached skills, guardrails (human approval, outbound channel allowlist, daily action cap) and a status lifecycle (`draft → active ⇄ paused → archived`).
 - **Skills registry** — 16 built-in, stage-scoped skills plus custom skills that reference registered runtime tools.
 - **AI teams** — ordered members with roles, stages and handoff rules; orchestration modes (sequential, parallel, router, review); a permission ceiling that can only restrict members; shared guardrails combined by taking the stricter bound.
 - **Workflows & visual sequences** — a campaign-style workflow composer with a workflow selector and **Overview / Signals / Sequence / AI & Team** tabs. **Overview** shows workflow details, Drafting/Execution/Review assignment cards, a Signals & sequence summary, publish checks and version history. **Signals** configures which inbound events the workflow listens for: a daily signal quota (slider + number), a grouped signal catalog (inbound SMS/iMessage, new contacts, playbook runs, manual starts, agent runs, connected tool calls, web research, plus planned not-instrumented signals), per-signal enable toggles, tracked keywords/tags/sources and live 7-day recorded checks with “Not instrumented” warnings where telemetry does not exist. **Sequence** is a visual dot-grid canvas with draggable nodes, curved arrows, a block library (Stage, AI agent, AI team, Approval gate plus planned previews), sequence templates (canonical pipeline, inbound concierge, order updates, research brief, approval-gated outreach), a **Require review on every Execute block** toggle, and an **Inspect** panel for label, stage, owner, human-approval setting, on-failure mode, note, next-block ordering and delete; block positions persist as optional `x`/`y` coordinates. **AI & Team** shows stage ownership and available agents/teams. Every save creates an immutable version; publishing is blocked until every block resolves to active, satisfied agents or teams; saving signals is audited separately and does not bump the version.
 - **Permission simulator** — ask whether an agent or team may use a permission, run a skill or cover a stage, with every check explained. Pure and side-effect free.
 - **Operator access** — super admins and delegated operators with four console tabs (`Agent Operations`, `Policies & Permissions`, `Runs & Telemetry`, `Audit Log`), anti-escalation rules and super-admin-only controls.
-- **Built-in runtime** — OpenAI-compatible tool calling, permission-filtered tools (`current_time`, `calculator`, `recall_memory`, `search_memory`, `store_memory`, `search_web`, `fetch_url`), SSRF-safe web access, conversation memory, durable facts, estimated cost and token usage.
+- **Built-in runtime** — OpenAI-compatible tool calling, permission-filtered tools (`current_time`, `calculator`, `recall_memory`, `search_memory`, `store_memory`, `search_web`, `fetch_url`, `send_message`), SSRF-safe web access, conversation memory, durable facts, estimated cost and token usage — plus organization-connected HTTP and MCP tools with their own permission gate.
 - **Telemetry & traces** — Command Centre, a trace archive with filters and deep links, an 11-stage workflow path for any trace with span-level input/output, stage topology, model usage, tool reliability, sessions and turns, and a memory explorer.
 - **Audit trail** — before/after snapshots for every control-plane and operator mutation, with secret-key redaction.
 
@@ -62,18 +64,21 @@ More detail: [docs/architecture.md](docs/architecture.md).
 
 Requirements: Docker with Compose v2.
 
+From a clone of this repository:
+
 ```bash
-git clone <your-fork-url> moorCtlr && cd moorCtlr
 cp .env.example .env
 # Edit .env:
 #   - change MOORCTL_ADMIN_PASSWORD and MOORCTL_ADMIN_EMAIL
 #   - set MOORCTL_JWT_SECRET and MOORCTL_SECRET_KEY (each: openssl rand -hex 32)
+#   - set MOORCTL_SEED_DEMO=true if you want the starter demo workspace
+#   - optionally change MOORCTL_DB_PASSWORD for the internal PostgreSQL service
 #   - optionally set MOORCTL_LLM_API_KEY / MOORCTL_LLM_MODEL as an environment fallback;
 #     you can also add any provider in the console under "Model providers"
 docker compose up --build
 ```
 
-Open **http://localhost:3000** and sign in with the admin credentials from `.env`. The console opens on the **Command Centre**. The Compose setup sets `MOORCTL_SEED_DEMO=true`, so on first boot you get a starter workspace: **Analyst**, **Writer**, the **Research pod** team and the published **Research brief** workflow.
+Open **http://localhost:3000** and sign in with the admin credentials from `.env`. The example `.env.example` defaults are `admin@moorctl.local` / `moorctl-dev-password` — local-development credentials only; change both before sharing a deployment. The console opens on the **Command Centre**. With `MOORCTL_SEED_DEMO=true` the first boot seeds a starter workspace: **Analyst**, **Writer**, the **Research pod** team and the published **Research brief** workflow (Docker Compose also defaults `MOORCTL_SEED_DEMO` to `true` when the variable is unset).
 
 - API: http://localhost:8080/api/health
 - Console: http://localhost:3000
@@ -93,14 +98,14 @@ psql postgres -c "CREATE DATABASE moorctl_test OWNER moorctl;"   # optional: int
 
 # 2. Run the API server (applies migrations automatically)
 cp .env.example server/.env
-# edit server/.env: set MOORCTL_SEED_DEMO=true and MOORCTL_SECRET_KEY (optional in dev)
+# edit server/.env: set MOORCTL_SEED_DEMO=true for demo data and MOORCTL_SECRET_KEY (optional in dev)
 cd server && go run .            # http://localhost:8080
 
 # 3. In a second terminal, run the console
 cd admin && npm install && npm run dev   # http://localhost:3000
 ```
 
-Models are configured in the console under **Model providers** — pick a preset (OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM, …), add the base URL and API key (optional for keyless local servers), fetch models and save. You can also use the `MOORCTL_LLM_*` environment variables as a fallback when no connection exists.
+Models are configured in the console under **Model providers** — pick a preset (OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM, …), add the base URL and API key (optional for keyless local servers), fetch models and save. You can also use the `MOORCTL_LLM_*` environment variables as a fallback when no connection exists. Sign in with the credentials from `server/.env` (defaults: `admin@moorctl.local` / `moorctl-dev-password`, local development only).
 
 ## A 60-second tour
 
@@ -215,6 +220,7 @@ All server settings use the `MOORCTL_` prefix. See [.env.example](.env.example) 
 | `MOORCTL_WORKER_ENABLED` | `true` | Run the embedded background worker (events → jobs, provider health probes) inside the API process. |
 | `MOORCTL_WORKER_INTERVAL_SECONDS` | `5` | How often the worker claims due events and jobs. |
 | `MOORCTL_PROVIDER_PROBE_INTERVAL_SECONDS` | `900` | How often provider connections are re-probed for health (on start, on change, on failed runs and on this sweep). |
+| `MOORCTL_DB_PASSWORD` | `moorctl` | Docker Compose only: password for the internal PostgreSQL service. |
 
 Admin console build setting (inlined at build time):
 
@@ -264,6 +270,8 @@ moorCtlr/
 │   │   ├── auth/               bcrypt + JWT
 │   │   ├── config/             environment configuration
 │   │   ├── controlplane/       pure catalog + evaluation engine
+│   │   ├── messaging/          consent-enforced messaging service + Photon delivery
+│   │   ├── playbook/           playbook templates, triggers, durable step engine
 │   │   ├── secret/             AES-256-GCM encryption for provider API keys
 │   │   ├── store/              PostgreSQL persistence, embedded migrations, jobs/events queues
 │   │   ├── toolconn/           connected tools: custom HTTP tools + remote MCP (Streamable HTTP) client
@@ -297,9 +305,13 @@ make build                # server binary + admin bundle
 make up                   # docker compose up --build
 ```
 
-The integration tests (`server/internal/api/integration_test.go`, `jobs_integration_test.go`, `messaging_integration_test.go`, `playbooks_integration_test.go`, `tools_integration_test.go`) reset the tables in `MOORCTL_TEST_DATABASE_URL` (the database name must contain `test`), run migrations, seed the demo workspace, boot the API with a scripted fake OpenAI-compatible provider, and exercise agents, skills, teams, workflows, publish checks, runtime runs, team-scoped tool filtering, delegated operators, super-admin rails, telemetry, traces, memory, audit, provider health probes, the embedded worker, jobs retry, event replay and the configuration endpoint. Later suites cover organizations and tenant isolation, model-provider OAuth/local detection, SMS / iMessage channels and the Photon webhook, messaging contacts/conversations/approvals with real Photon delivery, playbooks (template install, inbound/contact-added triggers, approval-gated sends, delays, agent steps and cross-org isolation), and connected tools (custom HTTP tool CRUD/test, MCP discovery over JSON and SSE with session retry, encrypted write-only headers, per-tool toggles, refresh/error handling, permission-gated runtime calls for both tool sources, trace spans, audit and cross-org isolation).
+The integration tests under `server/internal/api/` (for example `integration_test.go`, `jobs_integration_test.go`, `messaging_integration_test.go`, `playbooks_integration_test.go`, `tools_integration_test.go`, `workflows_integration_test.go`) reset the tables in `MOORCTL_TEST_DATABASE_URL` (the database name must contain `test`), run migrations, seed the demo workspace, boot the API with scripted fakes, and exercise agents, skills, teams, workflows, publish checks, runtime runs, team-scoped tool filtering, delegated operators, super-admin rails, telemetry, traces, memory, audit, provider health probes, the embedded worker, jobs retry, event replay, the configuration endpoint, organizations and tenant isolation, model-provider OAuth/local detection, SMS / iMessage channels and the Photon webhook, messaging contacts/conversations/approvals with real Photon delivery, playbooks (template install, triggers, approval-gated sends, delays, agent steps and cross-org isolation), connected tools (custom HTTP tools, MCP discovery over JSON and SSE, encrypted headers, per-tool toggles, refresh and permission-gated runtime calls) and workflow signals. Unit tests cover the runtime, tool registry, control-plane evaluation, tenancy, encryption and MCP/HTTP client packages. No test uses real credentials or real customer data.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and the migration/catalog rules.
+
+## Contributing
+
+Contributions are welcome — open an issue for bugs or ideas, or a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, tests and conventions. Please keep credentials, personal data and third-party/internal names out of code, docs, fixtures and screenshots; use synthetic data only.
 
 ## Security
 
